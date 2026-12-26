@@ -16,7 +16,8 @@ service cloud.firestore {
       return isSignedIn() && (
         request.auth.token.admin == true ||
         request.auth.token.role == 'admin' ||
-        request.auth.token.email == 'nada11eelmasry@gmail.com' ||
+        // Anyone can register this address with a password, so require proof that they own the inbox
+        (request.auth.token.email == 'nada11eelmasry@gmail.com' && request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -53,10 +54,32 @@ service cloud.firestore {
         && data.status is string && (data.status == 'synced' || data.status == 'local_pending' || data.status == 'voided');
     }
 
+    // Rules cannot loop over `items`, so item prices are NOT checked against /products here.
+    // Preventing forged prices needs a trusted server (e.g. a Cloud Function).
+    function isValidNewOrder(data) {
+      return data.keys().hasOnly([
+          'orderId', 'customerName', 'customerPhone', 'items', 'itemsCount', 'total', 'subtotal', 'deliveryFee',
+          'address', 'addressDetails', 'paymentMethod', 'status', 'createdAt', 'timestamp', 'userId', 'isSimulatedDemo'
+        ])
+        && data.orderId is string && data.orderId.size() > 0 && data.orderId.size() <= 64
+        && data.customerName is string && data.customerName.size() <= 150
+        && data.customerPhone is string && data.customerPhone.size() <= 30
+        && data.address is string && data.address.size() > 0 && data.address.size() <= 500
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && data.subtotal is number && data.subtotal > 0
+        && data.deliveryFee is number && data.deliveryFee >= 0
+        && data.total is number && math.abs(data.total - (data.subtotal + data.deliveryFee)) < 0.01
+        && data.paymentMethod in ['CASH_ON_DELIVERY', 'CARD_ON_DELIVERY']
+        && data.status == 'PREPARING'
+        && data.timestamp == request.time
+        // A guest order has no owner; nobody can place an order in another customer's name
+        && (data.userId == null || (isSignedIn() && data.userId == request.auth.uid));
+    }
+
     // --- Admins Collection ---
     match /admins/{adminId} {
-      // Signed-in users can verify admin status
-      allow read: if isSignedIn();
+      // Signed-in users can check their own admin status, but not list the admins
+      allow get: if isSignedIn() && request.auth.uid == adminId;
       // Immutable from client, prevents privilege escalation
       allow write: if false;
     }
@@ -72,20 +95,14 @@ service cloud.firestore {
       // Public catalog read
       allow read: if true;
       
-      // Catalog management restricted to Admins
-      allow create, delete: if isAdmin();
-
-      // Action-driven updates: either full admin edit or inventory stock adjustments
-      allow update: if isAdmin() || (
-        incoming().diff(existing()).affectedKeys().hasOnly(['stock']) && 
-        incoming().stock is number
-      );
+      // Catalog management, including stock, restricted to Admins
+      allow create, update, delete: if isAdmin();
     }
 
     // --- Orders Collection ---
     match /orders/{orderId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if incoming().orderId is string && incoming().orderId.size() <= 64 && incoming().total is number && incoming().total >= 0 && incoming().items is list && incoming().address is string && incoming().address.size() <= 500;
+      allow create: if isValidNewOrder(incoming());
       allow update: if isAdmin();
       allow delete: if false;
     }
