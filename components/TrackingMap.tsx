@@ -1,13 +1,11 @@
 import React, { useState, useEffect, memo } from 'react';
-import { 
-  MapPin, Navigation, Phone, CheckCircle, Clock, Star, Send, 
-  Sparkles, Check, MessageSquare, ThumbsUp, ShoppingBag, ShieldCheck, 
-  AlertCircle, ChevronLeft, Truck, RefreshCw, Info
-} from 'lucide-react';
-import { OrderStatus, ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
+import { CheckCircle, Clock, Star, Send, Sparkles, Check, ShoppingBag, Phone, Info } from 'lucide-react';
+import { ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
 import { db } from '../services/firebase';
-import { collection, addDoc, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc } from 'firebase/firestore';
 import { subscribeToCustomerOrderLive } from '../services/ordersService';
+import { amountOf } from '../utils/stock';
+import { STORE } from '../config/store';
 
 export type { ActiveOrder };
 
@@ -21,115 +19,48 @@ const QUICK_TAGS = [
 ];
 
 interface TrackingMapProps {
-  activeOrder?: ActiveOrder | null;
-  onOrderUpdate?: (order: ActiveOrder) => void;
+  activeOrder: ActiveOrder | null;
+  onOrderUpdate: (update: Partial<ActiveOrder>) => void;
+  onStartShopping: () => void;
 }
 
-export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: TrackingMapProps) => {
-  const [activeOrder, setActiveOrder] = useState<ActiveOrder>(() => {
-    if (propOrder) return propOrder;
-    try {
-      const saved = localStorage.getItem('almasri_active_order');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return {
-      orderId: "ORD-8821-EG",
-      customerName: "عميل هايبر المصري",
-      customerPhone: "01000000000",
-      itemsCount: 3,
-      total: 560,
-      subtotal: 560,
-      deliveryFee: 0,
-      address: "شارع التسعين الشمالي، التجمع الخامس، القاهرة",
-      paymentMethod: "CASH_ON_DELIVERY",
-      status: "PREPARING",
-      createdAt: new Date().toISOString(),
-      isSimulatedDemo: true
-    };
-  });
+export const TrackingMap = memo(({ activeOrder, onOrderUpdate, onStartShopping }: TrackingMapProps) => {
+  // Demo orders were saved on customers' devices by earlier versions of this page
+  if (!activeOrder || activeOrder.isSimulatedDemo) {
+    return (
+      <div className="py-24 text-center space-y-4" dir="rtl">
+        <ShoppingBag size={40} className="mx-auto text-slate-300 dark:text-gray-600" />
+        <h2 className="text-xl font-bold text-slate-800 dark:text-white">لا يوجد طلب لمتابعته</h2>
+        <p className="text-sm text-slate-500 dark:text-gray-400">بعد تأكيد طلبك ستظهر حالته هنا.</p>
+        <button
+          onClick={onStartShopping}
+          className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-black text-sm font-bold rounded-xl cursor-pointer"
+        >
+          ابدأ التسوق
+        </button>
+      </div>
+    );
+  }
+  return <OrderTracking key={activeOrder.orderId} activeOrder={activeOrder} onOrderUpdate={onOrderUpdate} />;
+});
+
+const OrderTracking = ({ activeOrder, onOrderUpdate }: { activeOrder: ActiveOrder; onOrderUpdate: TrackingMapProps['onOrderUpdate'] }) => {
+  const [isLiveUnavailable, setIsLiveUnavailable] = useState(false);
 
   // Feedback State
   const [deliveryRating, setDeliveryRating] = useState<number>(5);
   const [deliveryHover, setDeliveryHover] = useState<number>(0);
   const [productRating, setProductRating] = useState<number>(5);
   const [productHover, setProductHover] = useState<number>(0);
-  const [selectedTags, setSelectedTags] = useState<string[]>(["سريع جداً ⚡", "منتجات طازجة 🥬"]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [isSubmitted, setIsSubmitted] = useState<boolean>(() => {
-    return !!activeOrder.hasFeedback;
-  });
+  const [submitError, setSubmitError] = useState('');
 
-  // Sync prop changes
-  useEffect(() => {
-    if (propOrder) {
-      setActiveOrder(propOrder);
-      if (propOrder.hasFeedback) {
-        setIsSubmitted(true);
-      }
-    }
-  }, [propOrder]);
-
-  // Subscribe to real-time live order updates from Cloud Firestore
-  useEffect(() => {
-    if (!activeOrder?.orderId) return;
-    const unsubscribe = subscribeToCustomerOrderLive(activeOrder.orderId, (liveOrder) => {
-      if (liveOrder) {
-        // Feedback is stored separately, so the order document does not know about it
-        setActiveOrder(prev => ({ ...liveOrder, hasFeedback: liveOrder.hasFeedback || prev.hasFeedback }));
-        if (liveOrder.hasFeedback) {
-          setIsSubmitted(true);
-        }
-        if (onOrderUpdate) {
-          onOrderUpdate(liveOrder);
-        }
-      }
-    });
-    return () => unsubscribe();
-  }, [activeOrder?.orderId]);
-
-  // Persist order updates
-  const saveOrderState = (updated: ActiveOrder) => {
-    setActiveOrder(updated);
-    try {
-      localStorage.setItem('almasri_active_order', JSON.stringify(updated));
-    } catch {
-      // safe fallback
-    }
-    if (onOrderUpdate) {
-      onOrderUpdate(updated);
-    }
-  };
-
-  // Step progression in simulation
-  const advanceSimulationStep = async () => {
-    const cycle: OrderLifecycleStatus[] = ['CONFIRMED', 'PREPARING', 'READY_FOR_DISPATCH', 'OUT_FOR_DELIVERY', 'DELIVERED'];
-    const currentIndex = cycle.indexOf(activeOrder.status);
-    const nextStatus = currentIndex >= 0 && currentIndex < cycle.length - 1 ? cycle[currentIndex + 1] : 'DELIVERED';
-
-    const updated: ActiveOrder = {
-      ...activeOrder,
-      status: nextStatus,
-      deliveredAt: nextStatus === 'DELIVERED' ? new Date().toISOString() : activeOrder.deliveredAt
-    };
-
-    saveOrderState(updated);
-
-    // Sync status update to Firestore orders collection if exists
-    try {
-      if (db && activeOrder.orderId) {
-        await addDoc(collection(db, "orderEvents"), {
-          orderId: activeOrder.orderId,
-          status: nextStatus,
-          timestamp: serverTimestamp()
-        });
-      }
-    } catch (err) {
-      console.warn("Firestore order status event sync fallback:", err);
-    }
-  };
+  useEffect(
+    () => subscribeToCustomerOrderLive(activeOrder.orderId, onOrderUpdate, () => setIsLiveUnavailable(true)),
+    [activeOrder.orderId]
+  );
 
   const toggleTag = (tag: string) => {
     setSelectedTags(prev => 
@@ -143,82 +74,41 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
     if (activeOrder.hasFeedback) return; // Prevent duplicate submission
 
     setIsSubmitting(true);
-    
-    const feedbackPayload = {
-      orderId: activeOrder.orderId,
-      deliveryRating,
-      productRating,
-      tags: selectedTags,
-      comment: comment.trim(),
-      createdAt: new Date().toISOString()
-    };
-
-    // 1. Sync to live Firestore collection
+    setSubmitError('');
     try {
-      if (db) {
-        await addDoc(collection(db, "orderFeedback"), feedbackPayload);
-      }
+      await addDoc(collection(db, "orderFeedback"), {
+        orderId: activeOrder.orderId,
+        deliveryRating,
+        productRating,
+        tags: selectedTags,
+        comment: comment.trim(),
+        createdAt: new Date().toISOString()
+      });
+      onOrderUpdate({ hasFeedback: true });
     } catch (err) {
-      console.warn("Firestore feedback sync unavailable, saved locally:", err);
-    }
-
-    // 2. Safe local storage persistence and mark order as reviewed
-    const updatedOrder: ActiveOrder = {
-      ...activeOrder,
-      hasFeedback: true
-    };
-    saveOrderState(updatedOrder);
-
-    try {
-      localStorage.setItem(`feedback_${activeOrder.orderId}`, JSON.stringify(feedbackPayload));
-    } catch {
-      // Safe storage fallback
-    }
-
-    setTimeout(() => {
+      console.error("Could not save the feedback:", err);
+      setSubmitError('تعذر إرسال تقييمك، حاول مرة أخرى.');
+    } finally {
       setIsSubmitting(false);
-      setIsSubmitted(true);
-    }, 400);
+    }
   };
 
   const currentStepInfo = ORDER_STATUS_LABELS[activeOrder.status] || ORDER_STATUS_LABELS.PREPARING;
   const isDelivered = activeOrder.status === 'DELIVERED';
+  const isCancelled = activeOrder.status === 'CANCELLED';
   const goldText = "text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300";
 
   return (
     <div className="space-y-8 animate-in fade-in duration-700 text-right" dir="rtl">
       
-      {/* Honest Simulation Notice Banner (Issue 7) */}
-      <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-500 flex items-center justify-center flex-shrink-0">
-            <Info size={18} />
-          </div>
-          <div>
-            <h4 className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-2">
-              <span>محاكاة تجريبية حية للمسار (Interactive Demo Tracking)</span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[9px] font-mono">
-                نسخة استعراضية
-              </span>
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-gray-400">
-              يتم هنا استعراض دورة الشحن المبرّد لحظة بلحظة. الحالة محفوظة تلقائياً ولا تتأثر بإعادة تحميل الصفحة.
-            </p>
-          </div>
+      {isLiveUnavailable && !isDelivered && !isCancelled && (
+        <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-4 flex items-center gap-3 text-xs text-slate-700 dark:text-slate-200">
+          <Info size={18} className="text-amber-500 flex-shrink-0" />
+          <p>طلبك مسجل، لكن تحديث حالته هنا غير متاح الآن. احتفظ برقم الطلب، وسنتواصل معك على رقم موبايلك.</p>
         </div>
+      )}
 
-        {!isDelivered && (
-          <button
-            onClick={advanceSimulationStep}
-            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-black text-xs font-bold rounded-xl flex items-center gap-2 transition-all active:scale-95 shadow-md shadow-emerald-500/15 cursor-pointer whitespace-nowrap"
-          >
-            <RefreshCw size={14} className="animate-spin-slow" />
-            <span>⚡ تقدم خطوة في المحاكاة للمعاينة</span>
-          </button>
-        )}
-      </div>
-
-      {/* Upper Grid: Order Steps + Radar Map */}
+      {/* Upper Grid: order steps and items */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 min-h-[560px]">
         {/* Status Panel */}
         <div className="lg:col-span-1 bg-white dark:bg-[#0d0d0d] rounded-[2rem] border border-slate-200 dark:border-white/10 p-8 flex flex-col justify-between shadow-md dark:shadow-none">
@@ -228,13 +118,9 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
                 طلب #{activeOrder.orderId}
               </h2>
               <span className={`px-3 py-1 text-xs font-bold rounded-full border ${isDelivered ? 'bg-green-500/10 text-green-500 border-green-500/20' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'}`}>
-                {isDelivered ? 'تم التسليم' : 'مباشر الآن'}
+                {currentStepInfo.label}
               </span>
             </div>
-            
-            <p className="text-slate-500 dark:text-gray-500 text-xs uppercase tracking-widest mb-4">
-              توصيل كونسيرج فاخر مبرّد
-            </p>
 
             {/* Order Brief Box */}
             <div className="bg-slate-50 dark:bg-white/[0.03] p-4 rounded-2xl border border-slate-150 dark:border-white/5 mb-6 space-y-2">
@@ -270,13 +156,15 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
 
             {/* Complete Arabic Status Progression Steps */}
             <div className="space-y-6 relative">
-              <div className="absolute right-[19px] top-2 bottom-2 w-[2px] bg-slate-100 dark:bg-white/5"></div>
+              {!isCancelled && <div className="absolute right-[19px] top-2 bottom-2 w-[2px] bg-slate-100 dark:bg-white/5"></div>}
               
-              {[
-                { statusKey: 'CONFIRMED' as OrderLifecycleStatus, title: 'تم تأكيد طلبك', desc: 'تمت مراجعة الأصناف وحجز المنتجات من المخزون', stepNum: 1 },
-                { statusKey: 'PREPARING' as OrderLifecycleStatus, title: 'جاري تجهيز وتعبئة طلبك', desc: 'يتم الآن انتقاء المنتجات الطازجة بدقة وفحص جودتها', stepNum: 2 },
-                { statusKey: 'READY_FOR_DISPATCH' as OrderLifecycleStatus, title: 'طلبك جاهز في شاحنة التبريد', desc: 'تم نقل الشحنة لشاحنة التبريد (٤ درجات مئوية)', stepNum: 3 },
-                { statusKey: 'OUT_FOR_DELIVERY' as OrderLifecycleStatus, title: 'المندوب في الطريق إليك', desc: 'مندوب هايبر المصري يقترب من موقعك الآن', stepNum: 4 },
+              {isCancelled ? (
+                <p className="text-sm font-bold text-red-500">{currentStepInfo.description}</p>
+              ) : [
+                { statusKey: 'CONFIRMED' as OrderLifecycleStatus, title: 'تم استلام طلبك', desc: 'استلمنا طلبك وتم تسجيله', stepNum: 1 },
+                { statusKey: 'PREPARING' as OrderLifecycleStatus, title: 'جاري تجهيز وتعبئة طلبك', desc: 'نجهز الأصناف الآن', stepNum: 2 },
+                { statusKey: 'READY_FOR_DISPATCH' as OrderLifecycleStatus, title: 'طلبك جاهز للتوصيل', desc: 'تم تجهيز الطلب وتغليفه', stepNum: 3 },
+                { statusKey: 'OUT_FOR_DELIVERY' as OrderLifecycleStatus, title: 'المندوب في الطريق إليك', desc: 'المندوب في طريقه لعنوانك', stepNum: 4 },
                 { statusKey: 'DELIVERED' as OrderLifecycleStatus, title: 'تم توصيل طلبك بنجاح', desc: 'نتمنى لك تجربة ممتعة وصحة وعافية!', stepNum: 5 }
               ].map((stepItem) => {
                 const stepOrder = ['CONFIRMED', 'PREPARING', 'READY_FOR_DISPATCH', 'OUT_FOR_DELIVERY', 'DELIVERED'];
@@ -307,56 +195,42 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
             </div>
           </div>
 
-          {/* Driver Card */}
-          <div className="pt-6 border-t border-slate-200 dark:border-white/10 mt-6">
-            <div className="flex items-center gap-4 bg-slate-50 dark:bg-white/5 p-4 rounded-xl border border-slate-150 dark:border-transparent">
-              <div className="w-12 h-12 rounded-full bg-slate-200 bg-[url('https://images.unsplash.com/photo-1633332755192-727a05c4013d?w=100')] bg-cover flex-shrink-0"></div>
-              <div className="text-right flex-1">
-                <p className="text-xs text-slate-500 dark:text-gray-400">مندوب التوصيل المعتمد</p>
-                <p className="font-bold text-slate-800 dark:text-white">محمد علي</p>
-                <span className="text-[10px] text-emerald-500 font-bold">شاحنة تبريد معقمة 🚚</span>
-              </div>
-              <a 
-                href="tel:01023456789" 
-                aria-label="اتصال بالمندوب"
-                className="w-10 h-10 rounded-full bg-emerald-500 text-black flex items-center justify-center hover:scale-110 transition-transform shadow-md cursor-pointer"
-              >
-                <Phone size={18} />
-              </a>
-            </div>
-          </div>
+          {STORE.phone && (
+            <a
+              href={`tel:${STORE.phone}`}
+              className="mt-6 flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 text-black text-sm font-bold"
+            >
+              <Phone size={16} />
+              <span>اتصل بالمحل</span>
+            </a>
+          )}
         </div>
 
-        {/* Map Simulation */}
-        <div className="lg:col-span-2 bg-slate-100 dark:bg-[#111] rounded-[2rem] border border-slate-200 dark:border-white/5 relative overflow-hidden group shadow-md dark:shadow-none min-h-[400px]">
-          <div className="absolute inset-0 opacity-40 bg-[url('https://cartodb-basemaps-a.global.ssl.fastly.net/light_all/12/2412/1654.png')] dark:bg-[url('https://cartodb-basemaps-a.global.ssl.fastly.net/dark_all/12/2412/1654.png')] bg-cover grayscale hover:grayscale-0 transition-all duration-1000"></div>
-          
-          {/* Radar Effect */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 border border-emerald-500/20 rounded-full animate-ping"></div>
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 bg-emerald-500/10 rounded-full flex items-center justify-center">
-            <div className="w-4 h-4 bg-[#10B981] rounded-full shadow-[0_0_20px_#10B981]"></div>
-          </div>
-
-          {/* Simulated Live Route */}
-          <svg className="absolute inset-0 w-full h-full pointer-events-none">
-            <path d="M 200 500 Q 400 300 600 250" stroke="#10B981" strokeWidth="2" fill="none" strokeDasharray="10 5" className="animate-[dash_20s_linear_infinite]" />
-          </svg>
-
-          <div className="absolute top-8 right-8 bg-white/95 dark:bg-black/80 backdrop-blur-md p-4 rounded-xl border border-slate-200 dark:border-white/10 shadow-sm flex items-center gap-3">
-            <Clock size={16} className="text-emerald-500 dark:text-emerald-400" />
-            <span className="font-mono text-sm text-slate-800 dark:text-white">
-              {isDelivered ? 'تم استلام الشحنة بنجاح' : 'الوصول المتوقع: خلال ٣٥ دقيقة'}
+        <div className="lg:col-span-2 bg-white dark:bg-[#0d0d0d] rounded-[2rem] border border-slate-200 dark:border-white/10 p-8 shadow-md dark:shadow-none">
+          <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-4">أصناف الطلب</h3>
+          <ul className="divide-y divide-slate-100 dark:divide-white/5">
+            {(activeOrder.items ?? []).map(item => {
+              const amount = amountOf(item);
+              return (
+                <li key={item.id} className="py-3 flex items-start justify-between gap-4 text-sm">
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">{item.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+                      {amount.toLocaleString('ar-EG')} {item.isWeightBased ? 'كجم' : 'قطعة'} × {item.price.toLocaleString('ar-EG')} ج.م
+                    </p>
+                  </div>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                    {(item.price * amount).toLocaleString('ar-EG')} ج.م
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="border-t border-slate-200 dark:border-white/10 mt-2 pt-4 flex justify-between text-sm">
+            <span className="text-slate-500 dark:text-gray-400">التوصيل</span>
+            <span className="font-bold text-slate-800 dark:text-slate-100">
+              {activeOrder.deliveryFee ? `${activeOrder.deliveryFee.toLocaleString('ar-EG')} ج.م` : 'مجاني'}
             </span>
-          </div>
-
-          <div className="absolute bottom-6 left-6 right-6 md:right-auto bg-white/95 dark:bg-[#0c0d10]/95 backdrop-blur-md p-4 rounded-2xl border border-slate-200 dark:border-white/10 shadow-lg text-right">
-            <div className="flex items-center gap-3 justify-end">
-              <div>
-                <p className="text-xs font-bold text-slate-800 dark:text-white">شاحنة تبريد معقمة</p>
-                <p className="text-[10px] text-slate-500 dark:text-gray-400">درجة حرارة الصندوق: ٤ درجات مئوية (حفظ النعمة)</p>
-              </div>
-              <div className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></div>
-            </div>
           </div>
         </div>
       </div>
@@ -381,7 +255,7 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
         </div>
 
         {/* Feedback Gating Logic */}
-        {!isDelivered ? (
+        {isCancelled ? null : !isDelivered ? (
           /* Undelivered State Banner */
           <div className="my-8 p-8 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-center space-y-3">
             <Clock className="w-10 h-10 text-amber-500 mx-auto animate-pulse" />
@@ -389,10 +263,10 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
               سيُتاح لك تقييم تجربتك بعد استلام طلبك بنجاح 🌟
             </h4>
             <p className="text-xs text-slate-500 dark:text-gray-400 max-w-md mx-auto leading-relaxed">
-              طلبك حالياً قيد التحضير والشحن المبرد (<span className="text-emerald-600 dark:text-emerald-400 font-bold">{currentStepInfo.label}</span>). سيتم فتح استمارة التقييم تلقائياً فور تأكيد تسليم الشحنة لضمان دقة رأيك في المنتجات والمندوب.
+              حالة طلبك الآن (<span className="text-emerald-600 dark:text-emerald-400 font-bold">{currentStepInfo.label}</span>). سيتم فتح استمارة التقييم تلقائياً فور تأكيد تسليم الشحنة لضمان دقة رأيك في المنتجات والمندوب.
             </p>
           </div>
-        ) : isSubmitted ? (
+        ) : activeOrder.hasFeedback ? (
           /* Already Submitted Confirmation */
           <div className="py-12 flex flex-col items-center justify-center text-center space-y-4 animate-in fade-in zoom-in-95 duration-500">
             <div className="w-16 h-16 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/10">
@@ -403,7 +277,7 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
                 شكراً جزيلاً لتقييمك الراقي!
               </h4>
               <p className="text-sm text-slate-500 dark:text-gray-400 leading-relaxed">
-                تم تسجيل ملاحظاتك بنجاح ومشاركتها مع فريق الجودة والمندوب محمد علي. نسعد دائماً بخدمتكم في هايبر المصري.
+                تم تسجيل ملاحظاتك. نسعد دائماً بخدمتكم في هايبر المصري.
               </p>
             </div>
           </div>
@@ -528,6 +402,8 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
               </div>
             </div>
 
+            {submitError && <p className="text-xs font-bold text-red-500">{submitError}</p>}
+
             {/* Submit Button */}
             <button
               type="submit"
@@ -552,6 +428,6 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
 
     </div>
   );
-});
+};
 
 TrackingMap.displayName = 'TrackingMap';

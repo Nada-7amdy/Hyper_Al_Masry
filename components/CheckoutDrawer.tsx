@@ -5,24 +5,22 @@ import { CartItem, PaymentMethodType, CustomerAddressDetails, ActiveOrder } from
 import { normalizeArabicNumerals, normalizeEgyptianPhone, EGY_PHONE_REGEX } from '../utils/phone';
 import { createLiveOrder, generateOrderId } from '../services/ordersService';
 import { auth } from '../services/firebase';
+import { deliveryFeeFor } from '../config/store';
 
 interface CheckoutDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   cart: CartItem[];
   cartTotal: number;
+  /** Updates the cart from the live catalogue. Returns what changed, or null while prices are still loading. */
+  refreshCart: () => string[] | null;
   onOrderSuccess: (order: ActiveOrder) => void;
 }
 
-const CAIRO_GIZA_DISTRICTS = [
-  "القاهرة الجديدة (التجمع الخامس)",
-  "الشيخ زايد",
-  "المعادي",
-  "الزمالك",
-  "مصر الجديدة",
-  "الدقي والمهندسين",
-  "مدينة نصر",
-  "السادس من أكتوبر"
+const GOVERNORATES = [
+  'القاهرة', 'الجيزة', 'القليوبية', 'الإسكندرية', 'البحيرة', 'مطروح', 'كفر الشيخ', 'الغربية', 'المنوفية',
+  'الدقهلية', 'دمياط', 'الشرقية', 'بورسعيد', 'الإسماعيلية', 'السويس', 'شمال سيناء', 'جنوب سيناء',
+  'الفيوم', 'بني سويف', 'المنيا', 'أسيوط', 'سوهاج', 'قنا', 'الأقصر', 'أسوان', 'البحر الأحمر', 'الوادي الجديد'
 ];
 
 export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
@@ -30,6 +28,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
   onClose,
   cart,
   cartTotal,
+  refreshCart,
   onOrderSuccess
 }) => {
   // Load saved customer profile if any
@@ -44,8 +43,8 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
 
   const [customerName, setCustomerName] = useState(savedProfile?.name || '');
   const [customerPhone, setCustomerPhone] = useState(savedProfile?.phone || '');
-  const [governorate, setGovernorate] = useState(savedProfile?.governorate || 'القاهرة');
-  const [district, setDistrict] = useState(savedProfile?.district || 'القاهرة الجديدة (التجمع الخامس)');
+  const [governorate, setGovernorate] = useState(savedProfile?.governorate || '');
+  const [district, setDistrict] = useState(savedProfile?.district || '');
   const [street, setStreet] = useState(savedProfile?.street || '');
   const [building, setBuilding] = useState(savedProfile?.building || '');
   const [floor, setFloor] = useState(savedProfile?.floor || '');
@@ -58,7 +57,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
   const [submitError, setSubmitError] = useState('');
   const [isSlowConnection, setIsSlowConnection] = useState(false);
 
-  const deliveryFee = cartTotal >= 150 ? 0 : 15;
+  const deliveryFee = deliveryFeeFor(cartTotal);
   const finalTotal = cartTotal + deliveryFee;
 
   const validate = (): boolean => {
@@ -75,20 +74,16 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
       newErrors.customerPhone = 'رقم الموبايل يجب أن يتكون من ١١ رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015';
     }
 
-    if (!street.trim() || street.trim().length < 3) {
-      newErrors.street = 'الرجاء كتابة اسم الشارع والموقع بالتفصيل';
+    if (!governorate) {
+      newErrors.governorate = 'اختر المحافظة';
     }
 
-    if (!building.trim()) {
-      newErrors.building = 'رقم العمارة مطلوب';
+    if (district.trim().length < 2) {
+      newErrors.district = 'اكتب اسم القرية أو المنطقة';
     }
 
-    if (!floor.trim()) {
-      newErrors.floor = 'رقم الدور مطلوب';
-    }
-
-    if (!apartment.trim()) {
-      newErrors.apartment = 'رقم الشقة مطلوب';
+    if (street.trim().length < 3) {
+      newErrors.street = 'اكتب اسم الشارع أو وصف مكان البيت';
     }
 
     setErrors(newErrors);
@@ -104,6 +99,15 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
       return;
     }
     if (!validate()) return;
+    const changes = refreshCart();
+    if (changes === null) {
+      setSubmitError('لم يتم تحميل الأسعار الحالية بعد. تأكد من اتصالك بالإنترنت ثم حاول مرة أخرى.');
+      return;
+    }
+    if (changes.length > 0) {
+      setSubmitError(`تغيرت سلتك، راجع الإجمالي ثم أكد الطلب مرة أخرى:\n${changes.join('\n')}`);
+      return;
+    }
 
     setIsSubmitting(true);
 
@@ -112,15 +116,23 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
     const normalizedFloor = normalizeArabicNumerals(floor.trim());
     const normalizedApartment = normalizeArabicNumerals(apartment.trim());
 
-    const fullAddress = `${governorate}، ${district}، ${street.trim()}، عمارة ${normalizedBuilding}، دور ${normalizedFloor}، شقة ${normalizedApartment}${landmark.trim() ? ` (علامة مميزة: ${landmark.trim()})` : ''}`;
+    const fullAddress = [
+      governorate,
+      district.trim(),
+      street.trim(),
+      normalizedBuilding && `عمارة ${normalizedBuilding}`,
+      normalizedFloor && `دور ${normalizedFloor}`,
+      normalizedApartment && `شقة ${normalizedApartment}`,
+      landmark.trim() && `علامة مميزة: ${landmark.trim()}`
+    ].filter(Boolean).join('، ');
 
     const addressDetails: CustomerAddressDetails = {
       governorate,
-      district,
+      district: district.trim(),
       street: street.trim(),
-      building: normalizedBuilding,
-      floor: normalizedFloor,
-      apartment: normalizedApartment,
+      building: normalizedBuilding || undefined,
+      floor: normalizedFloor || undefined,
+      apartment: normalizedApartment || undefined,
       landmark: landmark.trim() || undefined
     };
 
@@ -164,7 +176,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
         name: customerName.trim(),
         phone: normalizedPhone,
         governorate,
-        district,
+        district: district.trim(),
         street: street.trim(),
         building: normalizedBuilding,
         floor: normalizedFloor,
@@ -210,7 +222,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
               <h3 className="font-serif font-bold text-base text-slate-900 dark:text-white">
                 تأكيد بيانات التوصيل والدفع
               </h3>
-              <p className="text-[11px] text-slate-400">توصيل كونسيرج فاخر معقم ومبرّد</p>
+              <p className="text-[11px] text-slate-400">الدفع عند الاستلام</p>
             </div>
           </div>
           <button 
@@ -291,34 +303,37 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
                   onChange={(e) => setGovernorate(e.target.value)}
                   className="w-full p-3 rounded-xl bg-slate-50 dark:bg-[#1a1b1e] border border-slate-200 dark:border-white/10 text-xs font-bold focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white"
                 >
-                  <option value="القاهرة">القاهرة</option>
-                  <option value="الجيزة">الجيزة</option>
+                  <option value="">اختر المحافظة</option>
+                  {GOVERNORATES.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
                 </select>
+                {errors.governorate && <p className="text-[10px] text-red-500 mt-1">{errors.governorate}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">الحي / المنطقة</label>
-                <select 
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  القرية أو المنطقة <span className="text-red-500">*</span>
+                </label>
+                <input 
+                  type="text"
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
-                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-[#1a1b1e] border border-slate-200 dark:border-white/10 text-xs font-bold focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white"
-                >
-                  {CAIRO_GIZA_DISTRICTS.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
+                  className={`w-full p-3 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white ${errors.district ? 'border-red-500' : 'border-slate-200 dark:border-white/10'}`}
+                />
+                {errors.district && <p className="text-[10px] text-red-500 mt-1">{errors.district}</p>}
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                اسم الشارع والحي بالتفصيل <span className="text-red-500">*</span>
+                الشارع أو وصف مكان البيت <span className="text-red-500">*</span>
               </label>
               <input 
                 type="text"
                 value={street}
                 onChange={(e) => setStreet(e.target.value)}
-                placeholder="مثال: شارع التسعين الجنوبي، بجوار البنك الأهلي"
+                placeholder="مثال: شارع المدرسة، تالت بيت بعد الجامع"
                 className={`w-full p-3 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white ${errors.street ? 'border-red-500' : 'border-slate-200 dark:border-white/10'}`}
               />
               {errors.street && <p className="text-[10px] text-red-500 mt-1">{errors.street}</p>}
@@ -327,44 +342,41 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  رقم العمارة <span className="text-red-500">*</span>
+                  رقم العمارة
                 </label>
                 <input 
                   type="text"
                   value={building}
                   onChange={(e) => setBuilding(e.target.value)}
                   placeholder="مثال: 45"
-                  className={`w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white ${errors.building ? 'border-red-500' : 'border-slate-200 dark:border-white/10'}`}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white border-slate-200 dark:border-white/10"
                 />
-                {errors.building && <p className="text-[9px] text-red-500 mt-0.5">{errors.building}</p>}
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  رقم الدور <span className="text-red-500">*</span>
+                  رقم الدور
                 </label>
                 <input 
                   type="text"
                   value={floor}
                   onChange={(e) => setFloor(e.target.value)}
                   placeholder="مثال: 3"
-                  className={`w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white ${errors.floor ? 'border-red-500' : 'border-slate-200 dark:border-white/10'}`}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white border-slate-200 dark:border-white/10"
                 />
-                {errors.floor && <p className="text-[9px] text-red-500 mt-0.5">{errors.floor}</p>}
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  رقم الشقة <span className="text-red-500">*</span>
+                  رقم الشقة
                 </label>
                 <input 
                   type="text"
                   value={apartment}
                   onChange={(e) => setApartment(e.target.value)}
                   placeholder="مثال: 12"
-                  className={`w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white ${errors.apartment ? 'border-red-500' : 'border-slate-200 dark:border-white/10'}`}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border text-xs text-center focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white border-slate-200 dark:border-white/10"
                 />
-                {errors.apartment && <p className="text-[9px] text-red-500 mt-0.5">{errors.apartment}</p>}
               </div>
             </div>
 
@@ -376,7 +388,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
                 type="text"
                 value={landmark}
                 onChange={(e) => setLandmark(e.target.value)}
-                placeholder="مثال: جرس الباب يمين المصعد، يرجى عدم رن الجرس بعد 10 م"
+                placeholder="مثال: بجوار المسجد الكبير"
                 className="w-full p-3 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-xs focus:outline-none focus:border-emerald-500 text-slate-800 dark:text-white"
               />
             </div>
@@ -477,7 +489,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
           {submitError && (
             <div role="alert" className="p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-2">
               <AlertCircle size={16} className="flex-shrink-0" />
-              <span>{submitError}</span>
+              <span className="whitespace-pre-line">{submitError}</span>
             </div>
           )}
 

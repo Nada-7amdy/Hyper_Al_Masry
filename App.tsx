@@ -14,8 +14,10 @@ import { AdminPortal } from './components/AdminPortal';
 import { CustomerAuthModal } from './components/CustomerAuthModal';
 import { HomeRedesign } from './components/HomeRedesign';
 import { CategoryPage } from './components/CategoryPage';
-import { CATEGORIES, Category, PRODUCTS, getActiveCatalogProducts } from './data';
+import { CATEGORIES, Category, getActiveCatalogProducts } from './data';
 import { subscribeToLiveProducts } from './services/productsService';
+import { amountOf, isInStock, maxOrderable, reviewCart } from './utils/stock';
+import { DELIVERY, deliveryFeeFor } from './config/store';
 import { motion, AnimatePresence } from 'motion/react';
 
 const heroProducts: Product[] = [
@@ -100,11 +102,7 @@ const App = () => {
     return () => unsubscribe();
   }, []);
 
-  const [notifications, setNotifications] = useState([
-    { id: 'n1', text: '🎁 عروض اليوم بدأت الآن! وفر حتى ٣٠٪ على الخضروات الطازجة.', time: 'منذ ١٠ دقائق', unread: true },
-    { id: 'n2', text: '🥩 تم تحديث أسعار قطعيات اللحوم البلدية الفاخرة اليوم.', time: 'منذ ساعة', unread: true },
-    { id: 'n3', text: '🚚 طلبك الأخير قيد الشحن وسيكون عندك خلال ٤٥ دقيقة.', time: 'منذ ساعتين', unread: false }
-  ]);
+  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string; unread: boolean }[]>([]);
 
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(() => {
     try {
@@ -156,9 +154,12 @@ const App = () => {
   // Dynamic Catalog Products (Reactively synced with Cloud Firestore & local overrides)
   const [catalogProducts, setCatalogProducts] = useState<Product[]>(getActiveCatalogProducts());
 
+  const [isCatalogLive, setIsCatalogLive] = useState(false);
+
   useEffect(() => {
-    const unsubscribe = subscribeToLiveProducts((liveProducts) => {
+    const unsubscribe = subscribeToLiveProducts((liveProducts, isLive) => {
       setCatalogProducts(liveProducts);
+      setIsCatalogLive(isLive);
     });
     return () => unsubscribe();
   }, []);
@@ -247,7 +248,18 @@ const App = () => {
   const goldText = "text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-emerald-400";
 
   // Cart Logic with Dual Support for Pieces & Kilograms
-  const addToCart = (product: Product, weight?: number) => {
+  const addToCart = (product: Product, weight?: number): boolean => {
+    const current = catalogProducts.find(p => p.id === product.id) ?? product;
+    const inCart = cart.find(item => item.id === product.id);
+    const wanted = (inCart ? amountOf(inCart) : 0) + (product.isWeightBased ? (weight ?? (inCart ? 0.25 : 1)) : 1);
+    if (!isInStock(current)) {
+      showToast(`${product.name} غير متوفر حالياً.`, 'info');
+      return false;
+    }
+    if (wanted > maxOrderable(current)) {
+      showToast(`المتاح من ${product.name} هو ${maxOrderable(current)} ${product.isWeightBased ? 'كجم' : 'قطعة'} فقط.`, 'info');
+      return false;
+    }
     setCart(prev => {
         const existing = prev.find(item => item.id === product.id);
         if (existing) {
@@ -265,6 +277,7 @@ const App = () => {
         }];
     });
     showToast(`تمت إضافة ${product.name} إلى السلة! 🛒`, 'success');
+    return true;
   };
 
   const removeFromCart = (id: string) => {
@@ -272,6 +285,15 @@ const App = () => {
   };
 
   const updateCartQuantity = (id: string, delta: number) => {
+      const line = cart.find(item => item.id === id);
+      const current = catalogProducts.find(p => p.id === id);
+      if (delta > 0 && line && current) {
+        const wanted = amountOf(line) + delta * (line.isWeightBased ? 0.25 : 1);
+        if (wanted > maxOrderable(current)) {
+          showToast(`لا توجد كمية أكبر متاحة من ${line.name} حالياً.`, 'info');
+          return;
+        }
+      }
       setCart(prev => prev.map(item => {
           if (item.id === id) {
               if (item.isWeightBased) {
@@ -292,6 +314,28 @@ const App = () => {
     const multiplier = item.isWeightBased ? (item.selectedWeight ?? 1) : item.quantity;
     return acc + (item.price * multiplier);
   }, 0);
+
+  // Brings the cart up to date with the live catalogue and returns what changed, or null if prices are not loaded yet
+  const refreshCart = (): string[] | null => {
+    if (!isCatalogLive) return null;
+    const { cart: reviewed, changes } = reviewCart(cart, catalogProducts);
+    if (changes.length > 0) setCart(reviewed);
+    return changes;
+  };
+
+  // The shop's status updates arrive while the tracking page is open
+  const handleOrderUpdate = (update: Partial<ActiveOrder>) => {
+    setActiveOrder(prev => {
+      if (!prev) return prev;
+      const next = { ...prev, ...update };
+      try {
+        localStorage.setItem('almasri_active_order', JSON.stringify(next));
+      } catch {
+        // safe fallback
+      }
+      return next;
+    });
+  };
 
   // Realistic Egyptian Checkout Success Handler (Issue 2)
   // CheckoutDrawer calls this after the order is saved in Firestore; do not write it again here
@@ -336,9 +380,8 @@ const App = () => {
     let addedCount = 0;
     recipe.ingredients.forEach(ing => {
       if (ing.productId) {
-        const prod = PRODUCTS.find(p => p.id === ing.productId);
-        if (prod) {
-          addToCart(prod, ing.isWeightBased ? ing.requiredWeightOrQty : undefined);
+        const prod = catalogProducts.find(p => p.id === ing.productId);
+        if (prod && addToCart(prod, prod.isWeightBased ? ing.requiredWeightOrQty : undefined)) {
           addedCount++;
         }
       }
@@ -559,12 +602,12 @@ const App = () => {
                         <span className="text-slate-700 dark:text-slate-300 font-mono font-bold">{cartTotal.toLocaleString('ar-EG')} ج.م</span>
                     </div>
                     <div className="flex justify-between text-xs flex-row-reverse">
-                        <span className="text-slate-400">توصيل سريع مبرّد</span>
-                        <span className="text-emerald-500 font-bold">{cartTotal >= 150 ? 'مجاني بالكامل' : '١٥ ج.م'}</span>
+                        <span className="text-slate-400">التوصيل</span>
+                        <span className="text-emerald-500 font-bold">{deliveryFeeFor(cartTotal) === 0 ? 'مجاني' : `${DELIVERY.fee.toLocaleString('ar-EG')} ج.م`}</span>
                     </div>
                     <div className="flex justify-between text-lg font-bold flex-row-reverse border-t border-slate-100 dark:border-white/5 pt-3">
                         <span className="text-slate-800 dark:text-white">إجمالي الطلب</span>
-                        <span className="text-[#19C37D] font-mono">{ (cartTotal + (cartTotal >= 150 ? 0 : 15)).toLocaleString('ar-EG') } ج.م</span>
+                        <span className="text-[#19C37D] font-mono">{ (cartTotal + deliveryFeeFor(cartTotal)).toLocaleString('ar-EG') } ج.م</span>
                     </div>
                     
                     <button 
@@ -682,6 +725,9 @@ const App = () => {
                         </button>
                       </div>
                       <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
+                        {notifications.length === 0 && (
+                          <p className="p-6 text-center text-xs text-slate-400">لا توجد إشعارات جديدة.</p>
+                        )}
                         {notifications.map(n => (
                           <div 
                             key={n.id} 
@@ -935,6 +981,7 @@ const App = () => {
         {/* VIEW: MARKETPLACE */}
         {activeTab === Tab.MARKET && (
           <Marketplace 
+            catalog={catalogProducts}
             cart={cart} 
             addToCart={addToCart} 
             favorites={favorites} 
@@ -943,7 +990,7 @@ const App = () => {
         )}
 
         {/* VIEW: TRACKING */}
-        {activeTab === Tab.TRACKING && <TrackingMap activeOrder={activeOrder} />}
+        {activeTab === Tab.TRACKING && <TrackingMap activeOrder={activeOrder} onOrderUpdate={handleOrderUpdate} onStartShopping={() => setActiveTab(Tab.EXTERIOR)} />}
 
         {/* VIEW: ADMIN (Secured Portal) */}
         {activeTab === Tab.ADMIN && (
@@ -1083,6 +1130,7 @@ const App = () => {
         onClose={() => setIsCheckoutOpen(false)}
         cart={cart}
         cartTotal={cartTotal}
+        refreshCart={refreshCart}
         onOrderSuccess={handleOrderSuccess}
       />
 

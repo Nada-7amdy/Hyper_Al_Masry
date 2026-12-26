@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { db } from '../services/firebase';
 import { collection, addDoc, getDocs, deleteDoc, doc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { Product, ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
-import { getActiveCatalogProducts } from '../data';
+import { getActiveCatalogProducts, CATEGORIES as STORE_CATEGORIES } from '../data';
+import { isInStock, isLowStock, maxOrderable, tracksStock } from '../utils/stock';
+import { buildSalesReport } from '../utils/salesReport';
 import { mapDocToOrder, subscribeToAdminOrders, updateLiveOrderStatus } from '../services/ordersService';
-import { isSoldByWeight, updateProductInFirestore, createProductInFirestore, seedInitialProductsIfEmpty } from '../services/productsService';
+import { isSoldByWeight, updateProductInFirestore, createProductInFirestore, seedInitialProductsIfEmpty, subscribeToLiveProducts } from '../services/productsService';
 import { 
   Layers, Shield, Cpu, RefreshCw, BarChart2, ShoppingCart, Ban, Edit, Printer, Database, 
   Settings, Search, Plus, Minus, Trash2, Smartphone, CreditCard, DollarSign, Wifi, WifiOff, 
@@ -78,7 +80,7 @@ export interface Invoice {
   cashier: string;
 }
 
-const CATEGORIES = ['الكل', 'خضروات وفواكه', 'لحوم ومجمدات', 'بقالة ومؤن', 'عطارة'];
+const CATEGORIES = ['الكل', ...STORE_CATEGORIES.filter(c => !c.isComingSoon).map(c => c.name)];
 
 export interface AdminDashboardProps {
   onBackToStore?: () => void;
@@ -156,6 +158,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
     try {
       // Fetch Products from Firestore or fallback to active catalog
       let productsList: Product[] = [];
+      let isLiveCatalog = false;
       try {
         const querySnapshot = await getDocs(collection(db, "products"));
         productsList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Product[];
@@ -170,12 +173,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
           const retrySnapshot = await getDocs(collection(db, "products"));
           productsList = retrySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Product[];
         } catch {
-          productsList = getActiveCatalogProducts();
+          // handled below
         }
       }
+      isLiveCatalog = productsList.length > 0;
+      if (!isLiveCatalog) productsList = getActiveCatalogProducts();
 
-      // Merge local overrides & custom items if any
-      try {
+      // Prices saved on this device only fill in for a catalogue that could not be loaded.
+      // On top of live data they would hide newer prices and stock.
+      if (!isLiveCatalog) try {
         const overrides = JSON.parse(localStorage.getItem('almasri_price_overrides') || '{}');
         const customs: Product[] = JSON.parse(localStorage.getItem('almasri_custom_products') || '[]');
         
@@ -268,7 +274,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
   const handleUpdateOrderStatus = async (orderId: string, docId: string | undefined, newStatus: OrderLifecycleStatus) => {
     setUpdatingOrderId(orderId);
     try {
-      await updateLiveOrderStatus(docId || orderId, newStatus);
+      const { success, shortages } = await updateLiveOrderStatus(docId || orderId, newStatus);
+      if (!success) {
+        triggerNotification("⚠️ لم يتم تحديث حالة الطلب. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.");
+        return;
+      }
       setCustomerOrders(prev => prev.map(o => o.orderId === orderId ? { ...o, status: newStatus } : o));
 
       try {
@@ -290,7 +300,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
         // safe fallback
       }
 
-      triggerNotification(`🚚 تم تحديث حالة الطلب #${orderId} إلى: ${ORDER_STATUS_LABELS[newStatus]?.label || newStatus}`);
+      triggerNotification(shortages.length > 0
+        ? `⚠️ تم تحديث الطلب #${orderId}، لكن المخزون المسجل أقل من المطلوب في: ${shortages.join('، ')}. راجع الجرد.`
+        : `🚚 تم تحديث حالة الطلب #${orderId} إلى: ${ORDER_STATUS_LABELS[newStatus]?.label || newStatus}`);
     } catch (err) {
       console.error("Order status update failure:", err);
       triggerNotification("⚠️ تعذر تحديث حالة الطلب، يرجى المحاولة لاحقاً.");
@@ -396,8 +408,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       setCustomerOrders(liveOrders);
     });
 
+    // Stock changes with every order and from other devices, so keep this list live too
+    const unsubscribeProducts = subscribeToLiveProducts((liveProducts, isLive) => {
+      if (isLive) setProducts(liveProducts);
+    });
+
     return () => {
       unsubscribeOrders();
+      unsubscribeProducts();
     };
   }, []);
 
@@ -462,7 +480,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
 
   // --- POS Cashier Actions ---
   const handleProductClick = (product: Product) => {
-    if (product.stock <= 0) {
+    if (!isInStock(product)) {
       triggerNotification(`❌ عذراً، لا يوجد مخزون كافي للمنتج ${product.name}`);
       return;
     }
@@ -617,8 +635,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       const dbProd = products.find(p => p.id === item.id);
       if (dbProd) {
         const requiredAmount = item.isWeightBased && item.weight ? item.weight : item.quantity;
-        if (dbProd.stock < requiredAmount) {
-          triggerNotification(`❌ مخزون غير كافي لـ ${item.name}! المتبقي: ${dbProd.stock}`);
+        if (maxOrderable(dbProd) < requiredAmount) {
+          triggerNotification(`❌ مخزون غير كافي لـ ${item.name}! المتبقي: ${maxOrderable(dbProd)}`);
           return;
         }
       }
@@ -637,13 +655,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       total: draftTotals.total,
       paymentMethod,
       status: isOffline ? 'local_pending' : 'synced',
-      cashier: 'كاشير رويال ١ (أسعد البدري)'
+      cashier: 'الكاشير'
     };
 
     // Deduct stock levels locally in state & trigger warnings (Inventory depletion)
     const updatedProducts = products.map(p => {
       const cartItem = posCart.find(c => c.id === p.id);
-      if (cartItem) {
+      if (cartItem && tracksStock(p)) {
         const factor = cartItem.isWeightBased && cartItem.weight ? cartItem.weight : cartItem.quantity;
         const newStock = Math.max(0, Number((p.stock - factor).toFixed(2)));
         
@@ -679,6 +697,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
         // Push Stock levels updates online to firebase using precise increment subtraction (Thugra 4 & Pinpoint 4)
         for (const item of posCart) {
           const factor = item.isWeightBased && item.weight ? item.weight : item.quantity;
+          const product = products.find(p => p.id === item.id);
+          if (!product || !tracksStock(product)) continue;
           const docRef = doc(db, "products", item.id);
           try {
             await updateDoc(docRef, { stock: increment(-factor) });
@@ -890,6 +910,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
     setLoading(false);
   };
 
+  const handleSetStockMode = async (p: Product, change: { isAvailable?: boolean; trackStock?: boolean }) => {
+    if (await updateProductInFirestore(p.id, change)) {
+      setProducts(prev => prev.map(item => item.id === p.id ? { ...item, ...change } : item));
+      triggerNotification(`✅ تم تحديث "${p.name}".`);
+    } else {
+      triggerNotification(`⚠️ لم يتم حفظ التغيير في "${p.name}". تأكد من الاتصال وحاول مرة أخرى.`);
+    }
+  };
+
   // --- Price & Stock Quick Editing Handlers (Family & Store Owner Portal) ---
   const handleStartEditProduct = (p: Product) => {
     setEditingProduct(p);
@@ -901,7 +930,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
     e.preventDefault();
     if (!editingProduct) return;
     const newPrice = parseFloat(editPriceInput);
-    const newStock = parseInt(editStockInput, 10);
+    const newStock = parseFloat(editStockInput);
     if (isNaN(newPrice) || newPrice <= 0) {
       triggerNotification("⚠️ يرجى إدخال سعر صحيح أكبر من صفر!");
       return;
@@ -911,35 +940,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       return;
     }
 
-    // 1. Update localStorage overrides
-    try {
-      const overrides = JSON.parse(localStorage.getItem('almasri_price_overrides') || '{}');
-      overrides[editingProduct.id] = { price: newPrice, stock: newStock };
-      localStorage.setItem('almasri_price_overrides', JSON.stringify(overrides));
-
-      // Also update almasri_custom_products if this is a custom product
-      const customs: Product[] = JSON.parse(localStorage.getItem('almasri_custom_products') || '[]');
-      const customIndex = customs.findIndex(c => c.id === editingProduct.id);
-      if (customIndex !== -1) {
-        customs[customIndex] = { ...customs[customIndex], price: newPrice, stock: newStock };
-        localStorage.setItem('almasri_custom_products', JSON.stringify(customs));
-      }
-    } catch (err) {
-      console.warn("Could not save to localStorage: ", err);
+    if (!await updateProductInFirestore(editingProduct.id, { price: newPrice, stock: newStock })) {
+      triggerNotification("⚠️ لم يتم حفظ السعر. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.");
+      return;
     }
-
-    // 2. Update local state
     setProducts(prev => prev.map(p => p.id === editingProduct.id ? { ...p, price: newPrice, stock: newStock } : p));
-
-    // 3. Update Firestore if online
-    if (!isOffline) {
-      try {
-        await updateDoc(doc(db, "products", editingProduct.id), { price: newPrice, stock: newStock });
-        addHardwareLog(`🏷️ تم تحديث سعر وكمية (${editingProduct.name}) سحابياً إلى (${newPrice} ج.م / ${newStock} وحدة)`);
-      } catch (fbErr) {
-        console.warn("Firestore price update failed, preserved locally:", fbErr);
-      }
-    }
+    addHardwareLog(`🏷️ تم تحديث سعر وكمية (${editingProduct.name}) إلى (${newPrice} ج.م / ${newStock})`);
 
     triggerNotification(`✅ تم حفظ تعديل "${editingProduct.name}": السعر ${newPrice} ج.م والمخزون ${newStock}!`);
     setEditingProduct(null);
@@ -1034,31 +1040,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
     }
   };
 
-  // Visual custom stats calculations for Senior Management Dashboard (Arabic BI Console)
-  const getExecutiveKPIs = () => {
-    const validInvoices = invoices.filter(inv => inv.status !== 'voided');
-    const totalSales = validInvoices.reduce((acc, current) => acc + current.total, 0);
-    const totalInvoicesCount = validInvoices.length;
-    const offlinePending = invoices.filter(inv => inv.status === 'local_pending').length;
-    const itemsUnderStock = products.filter(p => p.stock <= 5).length;
-
-    // Payment methods calculations
-    const cashTotal = validInvoices.filter(inv => inv.paymentMethod === 'cash').reduce((acc, current) => acc + current.total, 0);
-    const cardTotal = validInvoices.filter(inv => inv.paymentMethod === 'card').reduce((acc, current) => acc + current.total, 0);
-    const walletTotal = validInvoices.filter(inv => inv.paymentMethod === 'wallet').reduce((acc, current) => acc + current.total, 0);
-
-    return {
-      totalSales,
-      totalInvoicesCount,
-      offlinePending,
-      itemsUnderStock,
-      cashPercent: totalSales ? Math.round((cashTotal / totalSales) * 100) : 45,
-      cardPercent: totalSales ? Math.round((cardTotal / totalSales) * 100) : 35,
-      walletPercent: totalSales ? Math.round((walletTotal / totalSales) * 100) : 20
-    };
-  };
-
-  const kpi = getExecutiveKPIs();
+  const report = buildSalesReport(invoices, customerOrders);
+  const offlinePending = invoices.filter(inv => inv.status === 'local_pending').length;
+  const itemsUnderStock = products.filter(p => !isInStock(p) || isLowStock(p));
 
   // Helper for Category localization
   const getProductCountInCat = (catName: string) => {
@@ -1134,7 +1118,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
           </div>
 
           {/* Sync Trigger Counter */}
-          {kpi.offlinePending > 0 && (
+          {offlinePending > 0 && (
             <button
               onClick={handleSyncPendingInvoices}
               disabled={syncing || isOffline}
@@ -1146,11 +1130,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
               title={isOffline ? "يرجى تشغيل الشبكة أولاً للمزامنة" : "مزامنة الآن مع السحابة"}
             >
               <RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
-              {syncing ? "جاري المزامنة..." : `مزامنة (${kpi.offlinePending}) فواتير معلقة`}
+              {syncing ? "جاري المزامنة..." : `مزامنة (${offlinePending}) فواتير معلقة`}
             </button>
           )}
 
-          {kpi.offlinePending === 0 && (
+          {offlinePending === 0 && (
             <div className="text-[10px] text-gray-500 flex items-center gap-1">
               <Check size={12} className="text-[#6AA84F]" />
               كل البيانات سليمة
@@ -1665,8 +1649,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                   .filter(p => selectedCategory === 'الكل' || p.category === selectedCategory)
                   .filter(p => !searchQuery || p.name.includes(searchQuery) || p.category.includes(searchQuery))
                   .map(product => {
-                    const isLow = product.stock <= 5;
-                    const isOut = product.stock === 0;
+                    const isLow = isLowStock(product);
+                    const isOut = !isInStock(product);
 
                     return (
                       <button
@@ -1693,7 +1677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                           ) : isLow ? (
                             <span className="text-[8px] bg-amber-500 text-black font-extrabold px-1.5 py-0.5 rounded animate-pulse">شبه نافد ({product.stock})</span>
                           ) : (
-                            <span className="text-[8px] text-green-400 bg-green-950/10 px-1.5 py-0.5 rounded font-mono">متوفر ({product.stock})</span>
+                            <span className="text-[8px] text-green-400 bg-green-950/10 px-1.5 py-0.5 rounded font-mono">{tracksStock(product) ? `متوفر (${product.stock})` : 'متوفر'}</span>
                           )}
                         </div>
 
@@ -1891,7 +1875,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
             </h3>
             
             <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1 text-xs">
-              {products.filter(p => p.stock <= 5).map(prod => (
+              {products.filter(isLowStock).map(prod => (
                 <div key={prod.id} className="bg-red-950/20 border-r-4 border-red-500 p-3 rounded-xl">
                   <div className="font-bold text-red-400">تنبيه حرج بالمخزون: {prod.name}</div>
                   <p className="text-gray-400 mt-0.5">انخفض المتبقي على الرفوف إلى ({prod.stock}) قطع فقط! يرجى إعادة التموين تلافياً للتوقف.</p>
@@ -1936,23 +1920,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
             {/* List and Adjusting Stock Levels */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {products.map(p => {
-                const isCritical = p.stock <= 5;
-                const percentLeft = Math.min(100, (p.stock / 100) * 100);
+                const isCritical = !isInStock(p) || isLowStock(p);
+                const percentLeft = tracksStock(p) ? Math.min(100, p.stock) : 100;
 
                 return (
                   <div key={p.id} className={`p-4 rounded-2xl border text-right transition-all bg-[#121212] ${isCritical ? 'border-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.03)]' : 'border-white/5'}`}>
                     <div className="flex justify-between items-start gap-4">
                       <div className="text-left font-mono">
                         <span className={`text-sm font-bold ${isCritical ? 'text-red-400 animate-pulse' : 'text-green-400'}`}>
-                          {p.stock} {p.isWeightBased ? 'كجم' : 'صنف'}
+                          {p.isAvailable === false ? 'غير متوفر' : tracksStock(p) ? `${p.stock} ${p.isWeightBased ? 'كجم' : 'قطعة'}` : 'متوفر'}
                         </span>
-                        <div className="text-[9px] text-gray-500">مخزون مسجل</div>
+                        <div className="text-[9px] text-gray-500">{tracksStock(p) ? 'مخزون مسجل' : 'بدون عدّ'}</div>
                       </div>
                       
                       <div className="text-right">
                         <h4 className="font-bold text-xs text-white truncate max-w-[160px]">{p.name}</h4>
                         <span className="text-[9px] text-gray-500">{p.category}</span>
                       </div>
+                    </div>
+
+                    {/* The family switches an item off when it runs out, with or without counting */}
+                    <div className="flex gap-2 mt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleSetStockMode(p, { isAvailable: p.isAvailable === false })}
+                        className={`flex-1 py-2 rounded-lg text-xs font-bold border cursor-pointer ${p.isAvailable === false ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-red-950/20 text-red-300 border-red-900/30'}`}
+                      >
+                        {p.isAvailable === false ? 'رجّعه متوفر' : 'خلص من المحل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetStockMode(p, { trackStock: !tracksStock(p) })}
+                        className="flex-1 py-2 rounded-lg text-xs font-bold bg-white/5 text-gray-300 border border-white/10 cursor-pointer"
+                      >
+                        {tracksStock(p) ? 'بيع بدون عدّ الكمية' : 'عدّ الكمية'}
+                      </button>
                     </div>
 
                     {/* Progress Bar represent levels */}
@@ -2119,36 +2121,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             
             <div className="bg-[#0d0d0d] border border-white/5 p-5 rounded-3xl text-right">
-              <span className="text-[10px] text-gray-500 font-bold block mb-1">إجمالي الإيراد الصافي</span>
-              <h3 className={`text-2xl font-serif font-bold ${goldText} font-mono`}>{formatEGP(kpi.totalSales)} ج.م</h3>
-              <p className="text-[9px] text-green-400 mt-1">تحديث حي من السحابة</p>
+              <span className="text-xs text-gray-400 font-bold block mb-1">إجمالي المبيعات</span>
+              <h3 className={`text-2xl font-bold ${goldText} font-mono`}>{formatEGP(report.totalSales)} ج.م</h3>
+              <p className="text-xs text-gray-400 mt-1">متوسط الفاتورة: {formatEGP(report.averageSale)} ج.م</p>
             </div>
 
             <div className="bg-[#0d0d0d] border border-white/5 p-5 rounded-3xl text-right">
-              <span className="text-[10px] text-gray-500 font-bold block mb-1">فواتير الوردية المصدرة</span>
-              <h3 className="text-2xl font-mono text-white font-bold">{kpi.totalInvoicesCount} فريدة</h3>
-              <p className="text-[9px] text-gray-400 mt-1">متوسط سلة المشتريات: {kpi.totalInvoicesCount ? formatEGP(kpi.totalSales / kpi.totalInvoicesCount) : '0.00'} ج.م</p>
+              <span className="text-xs text-gray-400 font-bold block mb-1">مبيعات المحل</span>
+              <h3 className="text-2xl font-mono text-white font-bold">{formatEGP(report.shopSales)} ج.م</h3>
+              <p className="text-xs text-gray-400 mt-1">
+                {report.shopCount} فاتورة{offlinePending > 0 && `، منها ${offlinePending} لم تُرفع بعد`}
+              </p>
             </div>
 
             <div className="bg-[#0d0d0d] border border-white/5 p-5 rounded-3xl text-right">
-              <span className="text-[10px] text-gray-500 font-bold block mb-1">معلقات في الانتظار (أوفلاين)</span>
-              <h3 className={`text-2xl font-mono font-bold ${kpi.offlinePending > 0 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
-                {kpi.offlinePending} فواتير
+              <span className="text-xs text-gray-400 font-bold block mb-1">مبيعات الموقع</span>
+              <h3 className="text-2xl font-mono text-white font-bold">{formatEGP(report.onlineSales)} ج.م</h3>
+              <p className="text-xs text-gray-400 mt-1">{report.onlineCount} طلب تم توصيله، و{report.openOrders} قيد التنفيذ</p>
+            </div>
+
+            <div className="bg-[#0d0d0d] border border-white/5 p-5 rounded-3xl text-right">
+              <span className="text-xs text-gray-400 font-bold block mb-1">أصناف خلصت أو قربت تخلص</span>
+              <h3 className={`text-2xl font-mono font-bold ${itemsUnderStock.length > 0 ? 'text-red-400' : 'text-green-400'}`}>
+                {itemsUnderStock.length}
               </h3>
-              <p className="text-[9px] text-gray-400 mt-1">في الذاكرة الرديفة SQLite</p>
-            </div>
-
-            <div className="bg-[#0d0d0d] border border-white/5 p-5 rounded-3xl text-right">
-              <span className="text-[10px] text-gray-500 font-bold block mb-1">أصناف شبه منقضية (تحت المخزون)</span>
-              <h3 className={`text-2xl font-mono font-bold ${kpi.itemsUnderStock > 0 ? 'text-red-400 animate-pulse' : 'text-green-400'}`}>
-                {kpi.itemsUnderStock} أصناف
-              </h3>
-              <p className="text-[9px] text-red-500 mt-1">تحذيرات عاجلة</p>
             </div>
 
           </div>
 
-          {/* GORGEOUS HIGH-FIDELITY CUSTOM-CODED ADVANCED SVG BI CHARTS (Anti-ai-slop, 100% bug-free React 19 safe charts) */}
+          <div className="bg-[#0d0d0d] border border-white/10 rounded-3xl p-6 text-right space-y-4">
+            <h4 className="font-bold text-sm text-[#34D399]">الأصناف الأكثر مبيعاً</h4>
+            {report.topItems.length === 0 ? (
+              <p className="text-xs text-gray-400">لا توجد مبيعات بعد. ستظهر الأصناف هنا بعد أول فاتورة أو أول طلب يتم توصيله.</p>
+            ) : (
+              <ol className="divide-y divide-white/5">
+                {report.topItems.map(item => (
+                  <li key={item.id} className="py-2.5 flex justify-between gap-4 text-xs">
+                    <span className="text-white font-bold">{item.name}</span>
+                    <span className="text-gray-400 whitespace-nowrap">
+                      {item.amount} {item.isWeightBased ? 'كجم' : 'قطعة'}، {formatEGP(item.revenue)} ج.م
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             
             {/* Donut Chart: Payments method structure */}
@@ -2169,7 +2187,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                     <circle 
                       cx="18" cy="18" r="15.915" fill="none" 
                       stroke="#10B981" strokeWidth="3.2" 
-                      strokeDasharray={`${kpi.cashPercent} ${100 - kpi.cashPercent}`} 
+                      strokeDasharray={`${report.cashPercent} ${100 - report.cashPercent}`} 
                       strokeDashoffset="0" 
                     />
                     
@@ -2177,28 +2195,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                     <circle 
                       cx="18" cy="18" r="15.915" fill="none" 
                       stroke="#5DADE2" strokeWidth="3.2" 
-                      strokeDasharray={`${kpi.cardPercent} ${100 - kpi.cardPercent}`} 
-                      strokeDashoffset={`${-kpi.cashPercent}`} 
+                      strokeDasharray={`${report.cardPercent} ${100 - report.cardPercent}`} 
+                      strokeDashoffset={`${-report.cashPercent}`} 
                     />
 
                     {/* Segment 3: Wallet (Purple/Green) */}
                     <circle 
                       cx="18" cy="18" r="15.915" fill="none" 
                       stroke="#6AA84F" strokeWidth="3.2" 
-                      strokeDasharray={`${kpi.walletPercent} ${100 - kpi.walletPercent}`} 
-                      strokeDashoffset={`${-(kpi.cashPercent + kpi.cardPercent)}`} 
+                      strokeDasharray={`${report.walletPercent} ${100 - report.walletPercent}`} 
+                      strokeDashoffset={`${-(report.cashPercent + report.cardPercent)}`} 
                     />
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                     <span className="text-[10px] text-gray-500 font-bold">إجمالي السداد</span>
-                    <span className="text-xs font-serif font-extrabold text-[#34D399] font-mono">{formatEGP(kpi.totalSales)} ج.م</span>
+                    <span className="text-xs font-serif font-extrabold text-[#34D399] font-mono">{formatEGP(report.totalSales)} ج.م</span>
                   </div>
                 </div>
 
                 {/* Legends Grid */}
                 <div className="space-y-3 w-full md:w-auto">
                   <div className="flex items-center gap-3 justify-end text-xs">
-                    <span className="font-bold text-white font-mono">{kpi.cashPercent}%</span>
+                    <span className="font-bold text-white font-mono">{report.cashPercent}%</span>
                     <span className="text-gray-400 flex items-center gap-1">
                       <DollarSign size={12} className="text-emerald-400" />
                       <span>الدفع النقدي (كاش)</span>
@@ -2206,7 +2224,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                     <div className="w-3 h-3 rounded-full bg-[#10B981]" />
                   </div>
                   <div className="flex items-center gap-3 justify-end text-xs">
-                    <span className="font-bold text-white font-mono">{kpi.cardPercent}%</span>
+                    <span className="font-bold text-white font-mono">{report.cardPercent}%</span>
                     <span className="text-gray-400 flex items-center gap-1">
                       <CreditCard size={12} className="text-blue-400" />
                       <span>البطاقات البنكية (فيزا)</span>
@@ -2214,7 +2232,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                     <div className="w-3 h-3 rounded-full bg-[#5DADE2]" />
                   </div>
                   <div className="flex items-center gap-3 justify-end text-xs">
-                    <span className="font-bold text-white font-mono">{kpi.walletPercent}%</span>
+                    <span className="font-bold text-white font-mono">{report.walletPercent}%</span>
                     <span className="text-gray-400 flex items-center gap-1">
                       <Smartphone size={12} className="text-purple-400" />
                       <span>المحافظ وفودافون كاش</span>
@@ -2226,39 +2244,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
 
             </div>
 
-            {/* Bar Chart: Stocks allocation across all listed shelf items */}
             <div className="bg-[#0d0d0d] border border-white/10 rounded-3xl p-6 shadow-2xl text-right space-y-4">
-              <div>
-                <h4 className="font-serif font-bold text-sm text-[#34D399]">سلامة المخازن والأرفف (Stores Volume)</h4>
-                <p className="text-xs text-gray-500">حجم المخزون المتبقي لكل سلعة ونسبة الخطورة مقارنة بنقطة الاحتياط</p>
-              </div>
-
-              {/* Dynamic Stacked Bar Representation */}
-              <div className="space-y-4 pt-2">
-                {products.slice(0, 5).map(p => {
-                  const isCritical = p.stock <= 5;
-                  const ratio = Math.min(100, (p.stock / 100) * 100);
-
-                  return (
-                    <div key={p.id} className="space-y-1 text-xs">
-                      <div className="flex justify-between items-center text-[11px]">
-                        <span className={`font-mono font-bold ${isCritical ? 'text-red-400 animate-pulse' : 'text-gray-300'}`}>
-                          {p.stock} {p.isWeightBased ? 'كجم' : 'وحدة'}
-                        </span>
-                        <span className="text-gray-400 font-bold">{p.name}</span>
-                      </div>
-                      
-                      <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden relative">
-                        <div 
-                          className={`h-full rounded-full transition-all duration-700 ${isCritical ? 'bg-gradient-to-r from-red-600 to-red-400 animate-pulse' : 'bg-gradient-to-r from-[#10B981] to-[#34D399]'}`}
-                          style={{ width: `${ratio}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
+              <h4 className="font-bold text-sm text-[#34D399]">محتاجة شراء</h4>
+              {itemsUnderStock.length === 0 ? (
+                <p className="text-xs text-gray-400">كل الأصناف متوفرة.</p>
+              ) : (
+                <ul className="divide-y divide-white/5 max-h-64 overflow-y-auto">
+                  {itemsUnderStock.map(p => (
+                    <li key={p.id} className="py-2.5 flex justify-between gap-4 text-xs">
+                      <span className="text-white font-bold">{p.name}</span>
+                      <span className="text-red-400 font-bold whitespace-nowrap">
+                        {isInStock(p) ? `باقي ${p.stock} ${p.isWeightBased ? 'كجم' : 'قطعة'}` : 'خلص'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
           </div>

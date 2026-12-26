@@ -17,6 +17,7 @@ import {
 import { db } from './firebase';
 import { Product } from '../types';
 import { PRODUCTS, getActiveCatalogProducts } from '../data';
+import { isInStock, tracksStock } from '../utils/stock';
 
 const PRODUCTS_COLLECTION = 'products';
 const LOCAL_STORAGE_CACHE_KEY = 'almasri_firestore_products_cache';
@@ -33,6 +34,11 @@ export const isSoldByWeight = (data: { isWeightBased?: unknown; category?: strin
  * Normalizes a Firestore document snapshot into a type-safe Product
  */
 export const mapDocToProduct = (id: string, data: any): Product => {
+  const stockFields = {
+    stock: typeof data.stock === 'number' ? data.stock : 50,
+    trackStock: data.trackStock,
+    isAvailable: data.isAvailable
+  };
   return {
     id: id || data.id,
     name: data.name || '',
@@ -41,11 +47,10 @@ export const mapDocToProduct = (id: string, data: any): Product => {
     image: data.image || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=400',
     description: data.description || '',
     rating: typeof data.rating === 'number' ? data.rating : 4.9,
-    stock: typeof data.stock === 'number' ? data.stock : 50,
+    stock: stockFields.stock,
     oldPrice: data.oldPrice,
     discount: data.discount,
     reviews: data.reviews,
-    stockStatus: data.stockStatus || (data.stock <= 0 ? 'out' : data.stock < 15 ? 'low' : 'high'),
     deliveryEstimate: data.deliveryEstimate,
     badge: data.badge,
     isDeal: data.isDeal,
@@ -53,7 +58,10 @@ export const mapDocToProduct = (id: string, data: any): Product => {
     isRecommended: data.isRecommended,
     isFresh: data.isFresh,
     isSeasonal: data.isSeasonal,
-    isWeightBased: isSoldByWeight(data)
+    isWeightBased: isSoldByWeight(data),
+    stockStatus: !isInStock(stockFields) ? 'out' : tracksStock(stockFields) && stockFields.stock < 15 ? 'low' : 'high',
+    trackStock: data.trackStock !== false,
+    isAvailable: data.isAvailable !== false
   };
 };
 
@@ -127,21 +135,22 @@ export const fetchProductsFromFirestore = async (): Promise<Product[]> => {
 /**
  * Subscribes to real-time updates from Firestore /products collection.
  * Calls `onUpdate` immediately whenever any price, stock, or product changes.
+ * `isLive` is false for the saved or built-in catalogue, whose prices may be out of date.
  */
 export const subscribeToLiveProducts = (
-  onUpdate: (products: Product[]) => void,
+  onUpdate: (products: Product[], isLive: boolean) => void,
   onError?: (err: Error) => void
 ): (() => void) => {
   // First immediately provide initial local state so UI never hangs
   try {
     const cached = localStorage.getItem(LOCAL_STORAGE_CACHE_KEY);
     if (cached) {
-      onUpdate(JSON.parse(cached));
+      onUpdate(JSON.parse(cached), false);
     } else {
-      onUpdate(getActiveCatalogProducts());
+      onUpdate(getActiveCatalogProducts(), false);
     }
   } catch {
-    onUpdate(getActiveCatalogProducts());
+    onUpdate(getActiveCatalogProducts(), false);
   }
 
   // Subscribe to real-time Firestore changes
@@ -149,10 +158,12 @@ export const subscribeToLiveProducts = (
     const unsubscribe = onSnapshot(
       collection(db, PRODUCTS_COLLECTION),
       (snapshot) => {
+        // Offline, the SDK reports an empty collection. Keep what is already on screen.
+        if (snapshot.empty && snapshot.metadata.fromCache) return;
         if (snapshot.empty) {
           // If Firestore is empty, seed products
           seedInitialProductsIfEmpty().catch(() => {});
-          onUpdate(getActiveCatalogProducts());
+          onUpdate(getActiveCatalogProducts(), true);
           return;
         }
 
@@ -165,12 +176,12 @@ export const subscribeToLiveProducts = (
           // safe fallback
         }
 
-        onUpdate(liveProducts);
+        onUpdate(liveProducts, !snapshot.metadata.fromCache);
       },
       (error) => {
         console.warn("Firestore onSnapshot error on /products, using local catalog:", error);
         if (onError) onError(error);
-        onUpdate(getActiveCatalogProducts());
+        onUpdate(getActiveCatalogProducts(), false);
       }
     );
 
@@ -187,7 +198,7 @@ export const subscribeToLiveProducts = (
  */
 export const updateProductInFirestore = async (
   productId: string, 
-  updates: { price?: number; stock?: number }
+  updates: Partial<Pick<Product, 'price' | 'stock' | 'trackStock' | 'isAvailable'>>
 ): Promise<boolean> => {
   try {
     const docRef = doc(db, PRODUCTS_COLLECTION, productId);

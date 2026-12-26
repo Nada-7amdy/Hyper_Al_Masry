@@ -107,7 +107,7 @@ describe('Hyper Al Masri — Business Logic & Domain Integrity', () => {
 
     it('accurately translates core customer-facing delivery milestones', () => {
       expect(ORDER_STATUS_LABELS.PREPARING.label).toContain('تجهيز');
-      expect(ORDER_STATUS_LABELS.READY_FOR_DISPATCH.label).toContain('شاحنة التبريد');
+      expect(ORDER_STATUS_LABELS.READY_FOR_DISPATCH.label).toContain('جاهز');
       expect(ORDER_STATUS_LABELS.OUT_FOR_DELIVERY.label).toContain('المندوب في الطريق');
       expect(ORDER_STATUS_LABELS.DELIVERED.label).toContain('تم توصيل طلبك بنجاح');
     });

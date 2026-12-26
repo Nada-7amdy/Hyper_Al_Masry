@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Product, CartItem } from '../types';
 import { Category } from '../data';
+import { amountOf, isInStock } from '../utils/stock';
 
 /* ==========================================
    DESIGN TOKENS & STYLES (Shopify / Apple Theme)
@@ -267,7 +268,7 @@ export const Input: React.FC<InputProps> = ({
 interface ProductCardProps {
   product: Product;
   cart: CartItem[];
-  addToCart: (product: Product) => void;
+  addToCart: (product: Product) => boolean | void;
   favorites: string[];
   toggleFavorite: (productId: string) => void;
   className?: string;
@@ -284,10 +285,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const isFav = favorites.includes(p.id);
   const inCart = cart.find(item => item.id === p.id);
   const [isAdded, setIsAdded] = React.useState(false);
+  const isOut = !isInStock(p);
 
   const handleAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    addToCart(p);
+    if (addToCart(p) === false) return;
     setIsAdded(true);
     setTimeout(() => setIsAdded(false), 1200);
   };
@@ -328,7 +330,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
 
           {/* Stock Notification */}
-          {p.stockStatus === 'low' && (
+          {isOut && (
+            <div className="absolute top-2.5 left-2.5 bg-slate-800 text-white font-black text-[10px] px-2 py-0.5 rounded-md shadow-md z-10 font-cairo">
+              غير متوفر حالياً
+            </div>
+          )}
+          {!isOut && p.stockStatus === 'low' && (
             <div className="absolute top-2.5 left-2.5 bg-amber-500 text-black font-black text-[8px] px-2 py-0.5 rounded-md shadow-md animate-pulse z-10 font-cairo">
               كمية محدودة!
             </div>
@@ -381,12 +388,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {/* Add-to-cart Accent Button */}
           <Button
             onClick={handleAdd}
+            disabled={isOut}
             variant={isAdded ? 'success' : inCart ? 'outline' : 'primary'}
             size="sm"
             className="px-3.5 py-1.5 h-9 rounded-xl font-cairo text-xs"
             leftIcon={isAdded ? <Check size={13} /> : <Plus size={13} />}
           >
-            {isAdded ? 'تم!' : inCart ? `أضف (${inCart.quantity})` : 'أضف للسلة'}
+            {isOut ? 'غير متوفر' : isAdded ? 'تم!' : inCart ? `أضف (${amountOf(inCart)})` : 'أضف للسلة'}
           </Button>
         </div>
         
