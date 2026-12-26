@@ -265,7 +265,7 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
         {/* Dynamic Welcoming Greeting text - encourages shopping immediately */}
         <div className="space-y-1 text-right w-full md:w-auto">
           <span className="text-[10px] sm:text-xs font-extrabold text-[#19C37D] bg-[#19C37D]/10 dark:bg-[#19C37D]/15 px-3 py-1 rounded-full inline-block font-cairo">
-            🔥 عروض حصرية اليوم في هايبر المصري
+            هايبر المصري، قرية الرهاوي
           </span>
           <h1 className="text-xl sm:text-3xl font-serif font-extrabold text-slate-900 dark:text-white">
             مرحبًا، ماذا تريد أن تشتري اليوم؟ 🥬
