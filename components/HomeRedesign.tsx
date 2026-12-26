@@ -271,7 +271,7 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
             مرحبًا، ماذا تريد أن تشتري اليوم؟ 🥬
           </h1>
           <p className="text-xs text-slate-400 dark:text-gray-500 font-cairo">
-            تسوّق من تشكيلة واسعة من الخضروات، اللحوم، البقالة،.
+            تسوّق من تشكيلة واسعة من البقالة والخضار واللحوم.
           </p>
         </div>
 
