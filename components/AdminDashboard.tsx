@@ -4,7 +4,7 @@ import { collection, addDoc, getDocs, deleteDoc, doc, updateDoc, increment, serv
 import { Product, ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
 import { getActiveCatalogProducts } from '../data';
 import { mapDocToOrder, subscribeToAdminOrders, updateLiveOrderStatus } from '../services/ordersService';
-import { updateProductInFirestore, createProductInFirestore, seedInitialProductsIfEmpty } from '../services/productsService';
+import { isSoldByWeight, updateProductInFirestore, createProductInFirestore, seedInitialProductsIfEmpty } from '../services/productsService';
 import { 
   Layers, Shield, Cpu, RefreshCw, BarChart2, ShoppingCart, Ban, Edit, Printer, Database, 
   Settings, Search, Plus, Minus, Trash2, Smartphone, CreditCard, DollarSign, Wifi, WifiOff, 
@@ -205,9 +205,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       // Determine Weight Based status cleanly
       const enrichedProducts = productsList.map(p => ({
         ...p,
-        isWeightBased: p.isWeightBased !== undefined ? p.isWeightBased : (
-          p.category === 'خضروات وفواكه' || p.category === 'لحوم ومجمدات' || p.name.includes('كجم') || p.name.includes('جم')
-        )
+        isWeightBased: isSoldByWeight(p)
       }));
       setProducts(enrichedProducts);
 

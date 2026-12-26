@@ -19,7 +19,7 @@ vi.mock('firebase/firestore', () => ({
   serverTimestamp: vi.fn()
 }));
 
-import { loginAdmin, registerAdmin, verifyIsAdmin, TRUSTED_ADMIN_EMAILS } from '../services/auth';
+import { getArabicAuthErrorMessage, loginAdmin, registerAdmin, verifyIsAdmin, TRUSTED_ADMIN_EMAILS } from '../services/auth';
 
 const email = TRUSTED_ADMIN_EMAILS[0];
 const signedIn = (verified: boolean, address = email) => {
@@ -29,6 +29,17 @@ const signedIn = (verified: boolean, address = email) => {
   mocks.createUserWithEmailAndPassword.mockResolvedValue({ user });
   return user;
 };
+
+describe('Auth error messages', () => {
+  it('names a broken site configuration instead of blaming the user', () => {
+    expect(getArabicAuthErrorMessage('auth/api-key-not-valid.-please-pass-a-valid-api-key.')).toContain('مفتاح API');
+    expect(getArabicAuthErrorMessage('auth/operation-not-allowed')).toContain('غير مفعّل');
+  });
+
+  it('shows the code of an unknown error', () => {
+    expect(getArabicAuthErrorMessage('auth/something-new')).toContain('auth/something-new');
+  });
+});
 
 describe('Admin email must be verified', () => {
   beforeEach(() => Object.values(mocks).forEach(m => m.mockReset()));
