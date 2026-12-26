@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db } from '../services/firebase';
+import { STORE } from '../config/store';
 import { collection, addDoc, getDocs, deleteDoc, doc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { Product, ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
 import { getActiveCatalogProducts, CATEGORIES as STORE_CATEGORIES } from '../data';
@@ -2460,10 +2461,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
               <div className="text-center space-y-1 pb-4 border-b border-dashed border-gray-300">
                 <h3 className="text-sm font-bold font-serif uppercase tracking-wider flex items-center justify-center gap-1">
                   <Award size={14} className="text-emerald-600" />
-                  <span>هايبر المصري الفاخر</span>
+                  <span>{STORE.name}</span>
                 </h3>
-                <p className="text-[10px] text-gray-500 font-sans">تذكرة شراء غير منتهية لأسلوب الحياة الكلاسيكي</p>
-                <div className="text-[9px] text-gray-400">فرع القاهرة الجديدة - هاتف: 19905</div>
+                <p className="text-[10px] text-gray-500 font-sans">{STORE.address}</p>
+                {STORE.phone && <div className="text-[9px] text-gray-400">هاتف: {STORE.phone}</div>}
               </div>
 
               {/* Receipt metadata info */}

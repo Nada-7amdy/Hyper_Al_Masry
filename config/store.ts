@@ -2,7 +2,10 @@
 export const STORE = {
   name: 'هايبر المصري',
   /** Shown as the "call the shop" button, e.g. '01012345678'. */
-  phone: ''
+  phone: '01016030672',
+  address: 'قرية الرهاوي، مركز منشأة القناطر، الجيزة',
+  governorate: 'الجيزة',
+  mapsUrl: 'https://maps.app.goo.gl/SumAB4XQaYw9fo7H8'
 };
 
 export const DELIVERY = {

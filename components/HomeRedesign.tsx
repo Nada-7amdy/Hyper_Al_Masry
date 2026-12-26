@@ -2,38 +2,39 @@ import React, { useState, useRef, useEffect } from 'react';
 import { 
   Search, Plus, ShoppingBag, Star, Heart, Percent, ChevronRight, ChevronLeft, 
   Mic, QrCode, Sparkles, Clock, Flame, TrendingUp, ThumbsUp, Check, X, ArrowLeft,
-  ShoppingBag as CartIcon, Camera, Tag, MapPin, Building, Home, PlusCircle, Navigation
+  ShoppingBag as CartIcon, Camera, Tag, MapPin, Navigation
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Product, Category, CATEGORIES, PRODUCTS, POPULAR_SEARCHES, RECENT_SEARCHES, SUGGESTIONS, getActiveCatalogProducts } from '../data';
 import { Tab } from '../types';
+import { DELIVERY, STORE } from '../config/store';
 import { Button, Card, Chip, Input, ProductCard, CategoryCard, Modal, Loader, EmptyState, formatPrice } from './DesignSystem';
 
 // PROMO SLIDES for the e-commerce banner slider
 const PROMO_SLIDES = [
   {
     id: 1,
-    title: "مهرجان الفواكه الطازجة قطاف الصباح",
-    subtitle: "خصم يصل إلى 25% على جميع الفواكه الطازجة والعضوية اليوم",
-    badge: "عروض الصيف اليانعة",
+    title: "خضار وفاكهة طازة",
+    subtitle: "اختار خضارك وفاكهتك واطلبها من بيتك",
+    badge: "خضروات وفواكه",
     image: "https://images.unsplash.com/photo-1610832958506-ee5633619141?w=1200&auto=format&fit=crop&q=80",
     buttonText: "تسوق الفاكهة الطازجة",
     action: "خضروات وفواكه"
   },
   {
     id: 2,
-    title: "قطعيات لحوم بلدية فاخرة طازجة يومياً",
-    subtitle: "لحوم بلدي ممتازة خاضعة للرقابة الصحية الدقيقة بخصومات حصرية",
-    badge: "جودة بلدية مضمونة",
+    title: "لحوم وفراخ ومجمدات",
+    subtitle: "شوف المتوفر النهارده واطلبه من بيتك",
+    badge: "لحوم ومجمدات",
     image: "https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=1200&auto=format&fit=crop&q=80",
     buttonText: "تصفح اللحوم والمجمدات",
     action: "لحوم ومجمدات"
   },
   {
     id: 3,
-    title: "توصيل مجاني فائق السرعة لباب منزلك",
-    subtitle: "توصيل مجاني لكل طلبات البقالة والسوبر ماركت التي تتخطى 150 ج.م",
-    badge: "سرعة وراحة بال",
+    title: "التوصيل لباب بيتك",
+    subtitle: `توصيل مجاني للطلبات من ${DELIVERY.freeFrom.toLocaleString('ar-EG')} ج.م`,
+    badge: "التوصيل",
     image: "https://images.unsplash.com/photo-1596040033229-a9821ebd058d?w=1200&auto=format&fit=crop&q=80",
     buttonText: "ابدأ ملء سلتك الآن",
     action: null
@@ -182,69 +183,6 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(RECENT_SEARCHES);
 
-  // Delivery Address selector states with LocalStorage persistence
-  const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
-  const [selectedAddress, setSelectedAddress] = useState<string>(() => {
-    return localStorage.getItem('almasri_selected_address') || "المنزل - شارع التسعين، التجمع الخامس";
-  });
-  const [savedAddresses, setSavedAddresses] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('almasri_saved_addresses');
-      return saved ? JSON.parse(saved) : [
-        { id: 'addr1', tag: 'المنزل', address: 'شارع التسعين، التجمع الخامس، القاهرة', type: 'home' },
-        { id: 'addr2', tag: 'العمل', address: 'مبنى ٣، القرية الذكية، طريق الإسكندرية الصحراوي', type: 'work' },
-        { id: 'addr3', tag: 'بيت العائلة', address: 'ش عثمان بن عفان، مصر الجديدة، القاهرة', type: 'family' }
-      ];
-    } catch {
-      return [
-        { id: 'addr1', tag: 'المنزل', address: 'شارع التسعين، التجمع الخامس، القاهرة', type: 'home' }
-      ];
-    }
-  });
-  const [newAddressText, setNewAddressText] = useState('');
-  const [newAddressTag, setNewAddressTag] = useState('أخرى');
-  const [isLocating, setIsLocating] = useState(false);
-
-  // Sync address states to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('almasri_selected_address', selectedAddress);
-      localStorage.setItem('almasri_saved_addresses', JSON.stringify(savedAddresses));
-    } catch {
-      // Safe fallback
-    }
-  }, [selectedAddress, savedAddresses]);
-
-  const detectCurrentLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      showToast("خاصية تحديد الموقع غير مدعومة في متصفحك", "info");
-      return;
-    }
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const autoAddr = "موقعي الحالي (GPS) - التجمع الخامس، القاهرة";
-        setSelectedAddress(autoAddr);
-        const newAddr = {
-          id: 'addr_gps_' + Date.now(),
-          tag: 'موقعي الحالي',
-          address: `إحداثيات: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)} (التجمع الخامس)`,
-          type: 'other'
-        };
-        setSavedAddresses(prev => [newAddr, ...prev.filter(a => a.tag !== 'موقعي الحالي')]);
-        setIsAddressModalOpen(false);
-        showToast("تم تحديد موقعك بدقة عبر الـ GPS وتعيينه للتوصيل! 📍", "success");
-      },
-      (err) => {
-        setIsLocating(false);
-        console.warn("Geolocation fallback:", err);
-        showToast("يرجى اختيار منطقتك الفاخرة من القائمة أدناه 📍", "info");
-      },
-      { timeout: 7000, enableHighAccuracy: true }
-    );
-  };
-  
   // Custom interactive dialog states
   const [isVoiceActive, setIsVoiceActive] = useState(false);
   const [voiceQueryText, setVoiceQueryText] = useState('جاري الاستماع لطلبك...');
@@ -333,7 +271,7 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
             مرحبًا، ماذا تريد أن تشتري اليوم؟ 🥬
           </h1>
           <p className="text-xs text-slate-400 dark:text-gray-500 font-cairo">
-            تسوّق من تشكيلة واسعة من الخضروات، اللحوم، البقالة، والأكثر مبيعًا بخصومات فورية.
+            تسوّق من تشكيلة واسعة من الخضروات، اللحوم، البقالة،.
           </p>
         </div>
 
@@ -484,169 +422,34 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* 3. Delivery Address (With Interactive address selector modal) */}
-      <div className="relative z-10 flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-emerald-500/[0.02] to-[#19C37D]/[0.08] dark:from-emerald-500/[0.01] dark:to-[#19C37D]/[0.05] border border-slate-200/60 dark:border-white/5 rounded-2xl p-3.5 text-right flex-row-reverse">
-        <div className="flex items-center gap-3 flex-row-reverse w-full sm:w-auto">
-          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500 animate-pulse">
+      {/* 3. Shop location. The delivery address is entered at checkout. */}
+      <div dir="rtl" className="relative z-10 flex flex-wrap items-center justify-between gap-3 bg-[#19C37D]/[0.06] border border-slate-200/60 dark:border-white/5 rounded-2xl p-3.5 text-right">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500">
             <MapPin size={16} />
           </div>
-          <div className="space-y-0.5 text-right">
-            <p className="text-[10px] text-slate-400 dark:text-gray-500 leading-none font-cairo">موقع التوصيل المحدد</p>
-            <button 
-              onClick={() => setIsAddressModalOpen(true)}
-              className="text-sm font-black text-slate-800 dark:text-slate-100 hover:text-[#19C37D] transition-colors flex items-center gap-1.5 flex-row-reverse group cursor-pointer mt-0.5 font-cairo"
-            >
-              <span>{selectedAddress}</span>
-              <span className="text-[10px] text-emerald-500 group-hover:underline font-bold font-cairo">(تغيير العنوان)</span>
-            </button>
+          <div>
+            <p className="text-xs text-slate-500 dark:text-gray-400 font-cairo">عنوان المحل</p>
+            <p className="text-sm font-black text-slate-800 dark:text-slate-100 font-cairo">{STORE.address}</p>
           </div>
         </div>
-        <div className="text-[10px] sm:text-xs text-emerald-600 dark:text-emerald-400 font-extrabold bg-emerald-500/10 dark:bg-emerald-500/20 px-3 py-1.5 rounded-lg flex items-center gap-1.5 font-cairo">
-          <Sparkles size={12} />
-          <span>توصيل سريع مجاني متاح حالياً للتجمع والخامس! ⚡</span>
+        <div className="flex flex-wrap items-center gap-2 font-cairo">
+          {STORE.phone && (
+            <a href={`tel:${STORE.phone}`} className="text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200">
+              اتصل بالمحل
+            </a>
+          )}
+          <a
+            href={STORE.mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-bold px-4 py-2.5 rounded-xl bg-[#19C37D] text-black flex items-center gap-1.5"
+          >
+            <Navigation size={14} />
+            <span>افتح على خرائط جوجل</span>
+          </a>
         </div>
       </div>
-
-      {/* Interactive Delivery Address selector modal */}
-      <Modal 
-        isOpen={isAddressModalOpen} 
-        onClose={() => setIsAddressModalOpen(false)} 
-        title="اختر عنوان التوصيل"
-        size="md"
-      >
-        {/* GPS Auto-detect Button */}
-        <button
-          onClick={detectCurrentLocation}
-          disabled={isLocating}
-          className="w-full mb-4 py-3 px-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer font-cairo shadow-sm"
-        >
-          {isLocating ? (
-            <>
-              <div className="w-3.5 h-3.5 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
-              <span>جاري تحديد موقعك الجغرافي...</span>
-            </>
-          ) : (
-            <>
-              <Navigation size={14} className="animate-pulse" />
-              <span>📍 تحديد موقعي الحالي تلقائياً عبر الـ GPS</span>
-            </>
-          )}
-        </button>
-
-        {/* Cairo / Giza Luxury Delivery Zones Chips */}
-        <div className="space-y-2 mb-4 text-right">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-cairo">مناطق التوصيل السريع الفاخرة</p>
-          <div className="flex flex-wrap gap-1.5 justify-end">
-            {[
-              { name: "التجمع الخامس", estimate: "25 دقيقة ⚡" },
-              { name: "الشيخ زايد", estimate: "35 دقيقة ⚡" },
-              { name: "الزمالك", estimate: "20 دقيقة ⚡" },
-              { name: "المعادي", estimate: "30 دقيقة ⚡" },
-              { name: "مصر الجديدة", estimate: "25 دقيقة ⚡" },
-              { name: "المهندسين والدقي", estimate: "25 دقيقة ⚡" }
-            ].map(zone => (
-              <button
-                key={zone.name}
-                onClick={() => {
-                  const addrStr = `منطقة ${zone.name} - توصيل ${zone.estimate}`;
-                  setSelectedAddress(addrStr);
-                  setIsAddressModalOpen(false);
-                  showToast(`تم تعيين منطقة التوصيل: ${zone.name} 📍 (${zone.estimate})`, 'info');
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer font-cairo ${
-                  selectedAddress.includes(zone.name)
-                    ? 'bg-emerald-500 text-black border-emerald-500 shadow-sm'
-                    : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-gray-300 hover:border-emerald-500/40'
-                }`}
-              >
-                <span>{zone.name}</span>
-                <span className="text-[9px] opacity-75 mr-1 font-mono">({zone.estimate})</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Saved Addresses list */}
-        <div className="space-y-3 mb-5 text-right">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">عناوينك المسجلة</p>
-          {savedAddresses.map(addr => (
-            <div 
-              key={addr.id}
-              onClick={() => {
-                setSelectedAddress(`${addr.tag} - ${addr.address}`);
-                setIsAddressModalOpen(false);
-                showToast(`تم تغيير عنوان التوصيل إلى: ${addr.tag} 📍`, 'info');
-              }}
-              className={`p-4 rounded-2xl border text-right cursor-pointer transition-all flex items-start gap-3 flex-row-reverse ${
-                selectedAddress.startsWith(addr.tag)
-                  ? 'border-[#19C37D] bg-[#19C37D]/5 dark:bg-[#19C37D]/10'
-                  : 'border-slate-200/65 dark:border-white/5 hover:border-emerald-500/30 hover:bg-slate-50 dark:hover:bg-white/5'
-              }`}
-            >
-              <div className="p-2 rounded-xl bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-gray-400 mt-0.5">
-                {addr.type === 'home' ? <Home size={16} /> : addr.type === 'work' ? <Building size={16} /> : <MapPin size={16} />}
-              </div>
-              <div className="flex-1 space-y-0.5">
-                <div className="flex items-center justify-between flex-row-reverse">
-                  <span className="font-bold text-slate-900 dark:text-white text-sm">{addr.tag}</span>
-                  {selectedAddress.startsWith(addr.tag) && (
-                    <span className="text-[10px] font-bold text-emerald-500 px-2 py-0.5 rounded-full bg-emerald-500/10">المحدد حالياً</span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-gray-400 leading-relaxed mt-1">{addr.address}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Add Custom Address */}
-        <div className="border-t border-slate-100 dark:border-white/5 pt-4 space-y-3 text-right">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">إضافة عنوان جديد</p>
-          <div className="flex gap-2 flex-row-reverse">
-            <input 
-              type="text"
-              placeholder="اكتب العنوان بالتفصيل هنا..."
-              value={newAddressText}
-              onChange={(e) => setNewAddressText(e.target.value)}
-              className="flex-1 bg-slate-50 dark:bg-[#1c1c20] border border-slate-200 dark:border-white/10 rounded-xl px-4 py-2 text-xs text-right focus:outline-none focus:border-[#19C37D]"
-              dir="rtl"
-            />
-            <select
-              value={newAddressTag}
-              onChange={(e) => setNewAddressTag(e.target.value)}
-              className="bg-slate-50 dark:bg-[#1c1c20] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-right focus:outline-none text-slate-800 dark:text-slate-200 font-cairo"
-            >
-              <option value="المنزل">المنزل</option>
-              <option value="العمل">العمل</option>
-              <option value="بيت العائلة">بيت العائلة</option>
-              <option value="أخرى">أخرى</option>
-            </select>
-          </div>
-          <Button 
-            onClick={() => {
-              if (!newAddressText.trim()) return;
-              const newId = 'addr' + (savedAddresses.length + 1);
-              const newAddr = {
-                id: newId,
-                tag: newAddressTag,
-                address: newAddressText,
-                type: newAddressTag === 'المنزل' ? 'home' : newAddressTag === 'العمل' ? 'work' : 'other'
-              };
-              setSavedAddresses(prev => [...prev, newAddr]);
-              setSelectedAddress(`${newAddressTag} - ${newAddressText}`);
-              setNewAddressText('');
-              setIsAddressModalOpen(false);
-              showToast("تم حفظ عنوانك الجديد وتحديده للتوصيل! 🏠", "success");
-            }}
-            fullWidth
-            variant="primary"
-            className="text-xs py-2.5 h-10 font-bold font-cairo"
-            leftIcon={<PlusCircle size={14} />}
-          >
-            حفظ وتعيين كعنوان التوصيل الحالي
-          </Button>
-        </div>
-      </Modal>
 
       {/* 4. Promotional Banner (PROMO_SLIDES) */}
       <div className="relative aspect-[21/9] sm:aspect-[24/8] w-full rounded-2xl overflow-hidden shadow-md border border-slate-200/50 dark:border-white/5">

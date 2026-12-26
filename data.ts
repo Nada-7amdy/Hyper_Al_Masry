@@ -103,7 +103,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "low",
     description: "لحم بقري بلدي مميز مقطع بعناية من الفخذ، مثالي للسلق والطهي البطيء مع الخضار.",
     image: "https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "عرض اليوم المميز",
     isDeal: true,
     isBestSeller: true,
@@ -122,7 +121,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "عصرة أولى على البارد من أنقى ثمار الزيتون السيناوي، غني بنسبة حموضة أقل من 0.8%.",
     image: "https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "توفير فائق",
     isDeal: true,
     isRecommended: true
@@ -140,7 +138,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "مقطوفة طازجة في الصباح الباكر، حمراء يانعة وغنية بالسكريات الطبيعية والفيتامينات.",
     image: "https://images.unsplash.com/photo-1518635017498-87f514b751ba?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "طازج اليوم",
     isDeal: true,
     isFresh: true,
@@ -159,7 +156,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "جبنة شيدر طبيعية مستوردة، قوام غني وطعم متوازن يناسب السندوتشات وأطباق المكرونة.",
     image: "https://images.unsplash.com/photo-1618164435735-413d3b066c9a?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "مستورد فاخر",
     isDeal: true,
     isSeasonal: true
@@ -177,7 +173,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "أرز أبيض فاخر منقى ومغسول بالكامل، يمنحك قواماً مثالياً حبة بحبة مع كافة الوصفات.",
     image: "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "الأكثر مبيعاً",
     isBestSeller: true
   },
@@ -192,7 +187,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "low",
     description: "صدور دجاج مخلية ونظيفة تماماً من الدهون، مذبوحة حلال ومبردة لضمان أقصى طراوة.",
     image: "https://images.unsplash.com/photo-1604503468506-a8da13d82791?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "طلب مرتفع",
     isBestSeller: true,
     isRecommended: true,
@@ -209,7 +203,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "عسل طبيعي ونقي 100% مستخلص من زهور السدر الجبلية، يعمل كبديل صحي رائع للسكر ومقوي للمناعة.",
     image: "https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "تقييم كامل",
     isBestSeller: true
   },
@@ -242,7 +235,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "خلطة بن عربي أصيل مطحون بعناية مع حبوب الهيل الفاخرة وخيوط الزعفران الحر لنكهة تراثية ممتازة.",
     image: "https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     isRecommended: true
   },
 
@@ -288,7 +280,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "عصير رمان فوار طبيعي ومنعش بدون سكر مضاف أو ألوان صناعية.",
     image: "https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     isFresh: true,
     isSeasonal: true
   },
@@ -305,7 +296,6 @@ export const PRODUCTS: Product[] = [
     stockStatus: "high",
     description: "تركيبة فائقة القوة تقضي على الدهون الصعبة وتترك الأطباق برائحة الليمون المنعشة وتحمي اليدين.",
     image: "https://images.unsplash.com/photo-1583947215259-38e31be8751f?w=500&auto=format&fit=crop&q=80",
-    deliveryEstimate: "توصيل خلال 45 دقيقة",
     badge: "المنزل النظيف",
     isSeasonal: true
   }
