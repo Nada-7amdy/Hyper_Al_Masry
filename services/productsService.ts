@@ -22,6 +22,14 @@ const PRODUCTS_COLLECTION = 'products';
 const LOCAL_STORAGE_CACHE_KEY = 'almasri_firestore_products_cache';
 
 /**
+ * Whether a product is sold by the kilo. Names are not a clue: "أرز (5 كجم)" is one sealed bag.
+ */
+export const isSoldByWeight = (data: { isWeightBased?: unknown; category?: string }): boolean =>
+  data.isWeightBased !== undefined
+    ? Boolean(data.isWeightBased)
+    : data.category === 'خضروات وفواكه' || data.category === 'لحوم ومجمدات';
+
+/**
  * Normalizes a Firestore document snapshot into a type-safe Product
  */
 export const mapDocToProduct = (id: string, data: any): Product => {
@@ -45,9 +53,7 @@ export const mapDocToProduct = (id: string, data: any): Product => {
     isRecommended: data.isRecommended,
     isFresh: data.isFresh,
     isSeasonal: data.isSeasonal,
-    isWeightBased: data.isWeightBased !== undefined ? Boolean(data.isWeightBased) : (
-      data.category === 'خضروات وفواكه' || data.category === 'لحوم ومجمدات' || (data.name && (data.name.includes('كجم') || data.name.includes('جم')))
-    )
+    isWeightBased: isSoldByWeight(data)
   };
 };
 
@@ -69,6 +75,7 @@ export const seedInitialProductsIfEmpty = async (): Promise<boolean> => {
       const docRef = doc(db, PRODUCTS_COLLECTION, prod.id);
       batch.set(docRef, {
         ...prod,
+        isWeightBased: Boolean(prod.isWeightBased),
         serverCreatedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });

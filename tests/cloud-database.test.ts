@@ -54,6 +54,12 @@ describe('Hyper Al Masri — Cloud Firestore Integration & Schema Conformance', 
       expect(fruitProduct.stockStatus).toBe('out');
     });
 
+    it('does not sell sealed packs by the kilo because of their name', () => {
+      PRODUCTS.forEach(p => {
+        expect(mapDocToProduct(p.id, { ...p }).isWeightBased, p.name).toBe(Boolean(p.isWeightBased));
+      });
+    });
+
     it('preserves existing explicit isWeightBased boolean flags', () => {
       const customDoc = {
         name: 'بهارات خاصة بالوزن',

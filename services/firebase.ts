@@ -4,7 +4,7 @@ import { getStorage } from "firebase/storage";
 import { getAuth } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCl1QrQkADFNXMm6UKm928L_DK7oH7dIzQ",
+  apiKey: "AIzaSyCl1qRqkADFNXMm6UKm928L_DK7oH7dIzQ",
   authDomain: "hayper-market.firebaseapp.com",
   projectId: "hayper-market",
   storageBucket: "hayper-market.firebasestorage.app",

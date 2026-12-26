@@ -36,6 +36,10 @@ export interface AuthState {
  * Translates Firebase Auth error codes into friendly Arabic messages
  */
 export const getArabicAuthErrorMessage = (errorCode: string): string => {
+  // The SDK builds this code from the server text: auth/api-key-not-valid.-please-pass-a-valid-api-key.
+  if (errorCode === 'auth/invalid-api-key' || errorCode.startsWith('auth/api-key-')) {
+    return 'إعدادات ربط الموقع بـ Firebase غير صحيحة (مفتاح API غير صالح). المشكلة من الموقع وليست من بياناتك.';
+  }
   switch (errorCode) {
     case 'auth/invalid-email':
       return 'صيغة البريد الإلكتروني غير صحيحة، يرجى التأكد من كتابته بشكل سليم.';
@@ -51,10 +55,12 @@ export const getArabicAuthErrorMessage = (errorCode: string): string => {
       return 'كلمة المرور ضعيفة، يجب أن تحتوي على 6 أحرف أو أرقام على الأقل.';
     case 'auth/too-many-requests':
       return 'تمت محاولة تسجيل الدخول عدة مرات بشكل غير صحيح، يرجى الانتظار قليلاً والمحاولة مجدداً.';
+    case 'auth/operation-not-allowed':
+      return 'تسجيل الدخول بالبريد وكلمة المرور غير مفعّل في إعدادات Firebase.';
     case 'auth/network-request-failed':
       return 'تعذر الاتصال بالخادم، يرجى التحقق من اتصالك بالإنترنت.';
     default:
-      return 'حدث خطأ أثناء المصادقة، يرجى المحاولة مرة أخرى.';
+      return `حدث خطأ أثناء المصادقة، يرجى المحاولة مرة أخرى.${errorCode ? ` (${errorCode})` : ''}`;
   }
 };
 

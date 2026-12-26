@@ -79,7 +79,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToStore }) => {
       setActionLoading(true);
       try {
         await resetAdminPassword(trimmedEmail);
-        setAuthSuccess(`تم إرسال رابط إعادة تعيين كلمة المرور إلى ${trimmedEmail} بنجاح. يرجى مراجعة بريدك الوارد.`);
+        // Firebase reports success even when no account exists, so do not promise that an email was sent
+        setAuthSuccess(`إذا كان الحساب ${trimmedEmail} مفعّلاً فسيصلك رابط إعادة التعيين خلال دقائق. راجع البريد غير المرغوب فيه (Spam). إذا لم يصل، فالحساب غالباً لم يُنشأ بعد.`);
       } catch (err: any) {
         console.warn("Reset password error:", err);
         if (err?.message === 'UNAUTHORIZED_NOT_ADMIN') {
