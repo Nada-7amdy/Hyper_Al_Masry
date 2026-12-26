@@ -5,7 +5,7 @@ import { CartItem, PaymentMethodType, CustomerAddressDetails, ActiveOrder } from
 import { normalizeArabicNumerals, normalizeEgyptianPhone, EGY_PHONE_REGEX } from '../utils/phone';
 import { createLiveOrder, generateOrderId } from '../services/ordersService';
 import { auth } from '../services/firebase';
-import { deliveryFeeFor } from '../config/store';
+import { STORE, deliveryFeeFor } from '../config/store';
 
 interface CheckoutDrawerProps {
   isOpen: boolean;
@@ -43,7 +43,7 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
 
   const [customerName, setCustomerName] = useState(savedProfile?.name || '');
   const [customerPhone, setCustomerPhone] = useState(savedProfile?.phone || '');
-  const [governorate, setGovernorate] = useState(savedProfile?.governorate || '');
+  const [governorate, setGovernorate] = useState(savedProfile?.governorate || STORE.governorate);
   const [district, setDistrict] = useState(savedProfile?.district || '');
   const [street, setStreet] = useState(savedProfile?.street || '');
   const [building, setBuilding] = useState(savedProfile?.building || '');
@@ -469,8 +469,8 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
               <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{cartTotal.toLocaleString('ar-EG')} ج.م</span>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-slate-400">رسوم التوصيل المبرد:</span>
-              <span className="font-bold text-emerald-500">{deliveryFee === 0 ? 'مجاني بالكامل 🎉' : '١٥ ج.م'}</span>
+              <span className="text-slate-400">رسوم التوصيل:</span>
+              <span className="font-bold text-emerald-500">{deliveryFee === 0 ? 'مجاني بالكامل 🎉' : `${deliveryFee.toLocaleString('ar-EG')} ج.م`}</span>
             </div>
             <div className="h-px bg-slate-200 dark:bg-white/5 my-1" />
             <div className="flex justify-between text-base font-bold">

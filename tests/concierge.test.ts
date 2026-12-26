@@ -42,13 +42,14 @@ describe('Egyptian Culinary & Shopping Concierge Engine', () => {
     });
   });
 
-  it('explains live delivery and cold-chain tracking mechanism', () => {
+  it('explains order status and the real delivery terms', () => {
     const trackingQueries = ['أين طلبي الآن؟', 'كيف أتبع التوصيل؟', 'الشحن المبرد'];
 
     trackingQueries.forEach(query => {
       const response = generateCulinaryFallback(query);
       expect(response).toContain('تتبع');
-      expect(response).toContain('تبريد');
+      expect(response).toContain('التوصيل');
+      expect(response).not.toContain('مبرد');
     });
   });
 
