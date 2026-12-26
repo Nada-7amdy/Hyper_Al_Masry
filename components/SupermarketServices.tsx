@@ -35,6 +35,7 @@ export const SupermarketServices: React.FC = () => {
           <Store size={24} className="text-[#19C37D]" />
           <h3 className="text-base font-bold text-slate-900 dark:text-white">{STORE.name}</h3>
           <p className="text-sm text-slate-600 dark:text-slate-400">{STORE.address}</p>
+          <p className="text-sm text-slate-600 dark:text-slate-400">مواعيد العمل: {STORE.hours}</p>
           <div className="flex flex-wrap gap-2">
             <a
               href={STORE.mapsUrl}
