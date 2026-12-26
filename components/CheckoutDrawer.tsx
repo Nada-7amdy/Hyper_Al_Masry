@@ -3,7 +3,8 @@ import { X, MapPin, Phone, User, Home, Building, CreditCard, Banknote, ShieldChe
 import { motion, AnimatePresence } from 'motion/react';
 import { CartItem, PaymentMethodType, CustomerAddressDetails, ActiveOrder } from '../types';
 import { normalizeArabicNumerals, normalizeEgyptianPhone, EGY_PHONE_REGEX } from '../utils/phone';
-import { createLiveOrder } from '../services/ordersService';
+import { createLiveOrder, generateOrderId } from '../services/ordersService';
+import { auth } from '../services/firebase';
 
 interface CheckoutDrawerProps {
   isOpen: boolean;
@@ -54,6 +55,8 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [isSlowConnection, setIsSlowConnection] = useState(false);
 
   const deliveryFee = cartTotal >= 150 ? 0 : 15;
   const finalTotal = cartTotal + deliveryFee;
@@ -94,6 +97,12 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError('');
+    if (cart.length === 0) {
+      setSubmitError('سلتك فارغة، أضف منتجات أولاً قبل تأكيد الطلب.');
+      return;
+    }
     if (!validate()) return;
 
     setIsSubmitting(true);
@@ -115,14 +124,16 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
       landmark: landmark.trim() || undefined
     };
 
-    const orderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}-EG`;
+    const orderId = generateOrderId();
     const itemsCount = cart.reduce((acc, item) => acc + (item.isWeightBased ? 1 : item.quantity), 0);
 
     const newOrder: ActiveOrder = {
       orderId,
       customerName: customerName.trim(),
       customerPhone: normalizedPhone,
-      items: cart,
+      items: cart.map(({ id, name, price, quantity, selectedWeight, isWeightBased }) => ({
+        id, name, price, quantity, selectedWeight, isWeightBased
+      })),
       itemsCount,
       total: finalTotal,
       subtotal: cartTotal,
@@ -135,11 +146,16 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
       isSimulatedDemo: false
     };
 
-    // Save order in Cloud Firestore
-    try {
-      await createLiveOrder(newOrder, savedProfile?.uid);
-    } catch (orderErr) {
-      console.warn("Could not save live order to Firestore, preserved locally:", orderErr);
+    // The order counts as placed only once Firestore has accepted it
+    const slowTimer = setTimeout(() => setIsSlowConnection(true), 10000);
+    const result = await createLiveOrder(newOrder, auth.currentUser?.uid);
+    clearTimeout(slowTimer);
+    setIsSlowConnection(false);
+    setIsSubmitting(false);
+
+    if (!result.success) {
+      setSubmitError('تعذر تسجيل طلبك ولم يتم تأكيده. سلتك وبياناتك محفوظة، يرجى المحاولة مرة أخرى.');
+      return;
     }
 
     // Save customer profile for future visits
@@ -160,7 +176,6 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
     }
 
     onOrderSuccess(newOrder);
-    setIsSubmitting(false);
   };
 
   if (!isOpen) return null;
@@ -451,6 +466,20 @@ export const CheckoutDrawer: React.FC<CheckoutDrawerProps> = ({
               <span className="font-mono text-emerald-500">{finalTotal.toLocaleString('ar-EG')} ج.م</span>
             </div>
           </div>
+
+          {isSubmitting && isSlowConnection && (
+            <div role="status" className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs font-bold flex items-center gap-2">
+              <AlertCircle size={16} className="flex-shrink-0" />
+              <span>الاتصال بالإنترنت بطيء. طلبك لم يتأكد بعد، اترك الصفحة مفتوحة وسنؤكده فور عودة الاتصال.</span>
+            </div>
+          )}
+
+          {submitError && (
+            <div role="alert" className="p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-2">
+              <AlertCircle size={16} className="flex-shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
 
           {/* Submit Button */}
           <button

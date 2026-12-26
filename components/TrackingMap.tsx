@@ -77,7 +77,8 @@ export const TrackingMap = memo(({ activeOrder: propOrder, onOrderUpdate }: Trac
     if (!activeOrder?.orderId) return;
     const unsubscribe = subscribeToCustomerOrderLive(activeOrder.orderId, (liveOrder) => {
       if (liveOrder) {
-        setActiveOrder(liveOrder);
+        // Feedback is stored separately, so the order document does not know about it
+        setActiveOrder(prev => ({ ...liveOrder, hasFeedback: liveOrder.hasFeedback || prev.hasFeedback }));
         if (liveOrder.hasFeedback) {
           setIsSubmitted(true);
         }

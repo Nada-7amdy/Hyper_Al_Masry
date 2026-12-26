@@ -15,10 +15,29 @@ import {
   orderBy
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { ActiveOrder, OrderLifecycleStatus } from '../types';
+import { ActiveOrder, OrderItem, OrderLifecycleStatus } from '../types';
 
 const ORDERS_COLLECTION = 'orders';
 const LOCAL_ORDERS_CACHE_KEY = 'almasri_customer_orders_history';
+
+/**
+ * Generates the order number, which is also the Firestore document id.
+ * It must not repeat: writing to an id that already exists is an update, which the rules deny to customers.
+ */
+export const generateOrderId = (): string => {
+  const [n] = crypto.getRandomValues(new Uint32Array(1));
+  return `ORD-${String(n % 100_000_000).padStart(8, '0')}-EG`;
+};
+
+const toOrderItem = (item: any): OrderItem => ({
+  id: String(item?.id || 'item'),
+  name: String(item?.name || 'منتج'),
+  price: Number(item?.price) || 0,
+  quantity: Number(item?.quantity) || 1,
+  isWeightBased: Boolean(item?.isWeightBased),
+  // Firestore rejects a whole document that contains `undefined`, so leave the key out
+  ...(item?.selectedWeight != null ? { selectedWeight: Number(item.selectedWeight) } : {})
+});
 
 /**
  * Normalizes a Firestore order document into a clean ActiveOrder object
@@ -29,6 +48,7 @@ export const mapDocToOrder = (docId: string, data: any): ActiveOrder & { docId: 
     orderId: data.orderId || docId,
     customerName: data.customerName || 'عميل هايبر المصري',
     customerPhone: data.customerPhone || '',
+    items: Array.isArray(data.items) ? data.items.map(toOrderItem) : [],
     itemsCount: typeof data.itemsCount === 'number' ? data.itemsCount : (Array.isArray(data.items) ? data.items.length : 1),
     total: typeof data.total === 'number' ? data.total : 0,
     subtotal: data.subtotal,
@@ -51,26 +71,26 @@ export const mapDocToOrder = (docId: string, data: any): ActiveOrder & { docId: 
  * - incoming().total is number >= 0
  * - incoming().items is list
  * - incoming().address is string <= 500
+ *
+ * Resolves with success only after the server has accepted the order. While the
+ * device is offline the write stays queued and this promise stays pending.
  */
 export const createLiveOrder = async (
-  order: ActiveOrder & { items?: any[] }, 
+  order: ActiveOrder, 
   userId?: string | null
 ): Promise<{ success: boolean; orderId: string; error?: string }> => {
   const cleanOrderId = order.orderId.slice(0, 64);
   const cleanAddress = (order.address || '').slice(0, 500);
   const cleanTotal = Math.max(0, Number(order.total) || 0);
 
-  // Guarantee items is a non-empty list for Firestore security rules
-  const cleanItems = Array.isArray(order.items) && order.items.length > 0 
-    ? order.items.map(i => ({
-        id: String(i.id || 'item'),
-        name: String(i.name || 'منتج'),
-        price: Number(i.price) || 0,
-        quantity: Number(i.quantity) || 1,
-        selectedWeight: i.selectedWeight !== undefined ? Number(i.selectedWeight) : undefined,
-        isWeightBased: Boolean(i.isWeightBased)
-      }))
-    : [{ id: 'general_order', name: 'طلب مشتريات هايبر المصري', price: cleanTotal, quantity: order.itemsCount || 1 }];
+  if (!order.items || order.items.length === 0) {
+    return { success: false, orderId: cleanOrderId, error: 'EMPTY_ORDER' };
+  }
+  const cleanItems = order.items.map(toOrderItem);
+  // Optional address fields (e.g. landmark) may be undefined, which Firestore rejects
+  const cleanAddressDetails = order.addressDetails
+    ? Object.fromEntries(Object.entries(order.addressDetails).filter(([, value]) => value !== undefined))
+    : null;
 
   const payload: any = {
     orderId: cleanOrderId,
@@ -82,7 +102,7 @@ export const createLiveOrder = async (
     subtotal: order.subtotal || cleanTotal,
     deliveryFee: order.deliveryFee || 0,
     address: cleanAddress,
-    addressDetails: order.addressDetails || null,
+    addressDetails: cleanAddressDetails,
     paymentMethod: order.paymentMethod || 'CASH_ON_DELIVERY',
     status: 'PREPARING',
     createdAt: order.createdAt || new Date().toISOString(),
@@ -91,27 +111,25 @@ export const createLiveOrder = async (
     isSimulatedDemo: false
   };
 
-  // 1. Save to local storage immediately
+  // 1. Persist in Cloud Firestore
+  try {
+    await setDoc(doc(db, ORDERS_COLLECTION, cleanOrderId), payload);
+  } catch (err: any) {
+    console.error(`Firestore save failed for order ${cleanOrderId}:`, err);
+    return { success: false, orderId: cleanOrderId, error: err?.code || err?.message || 'UNKNOWN' };
+  }
+
+  // 2. Cache locally only once the order is really registered
   try {
     const existingStr = localStorage.getItem(LOCAL_ORDERS_CACHE_KEY);
     const existing: ActiveOrder[] = existingStr ? JSON.parse(existingStr) : [];
     existing.unshift({ ...order, orderId: cleanOrderId });
     localStorage.setItem(LOCAL_ORDERS_CACHE_KEY, JSON.stringify(existing.slice(0, 50)));
-    localStorage.setItem('almasri_active_order', JSON.stringify({ ...order, orderId: cleanOrderId }));
   } catch (err) {
     console.warn("Could not cache order locally:", err);
   }
 
-  // 2. Persist in Cloud Firestore
-  try {
-    const orderDocRef = doc(db, ORDERS_COLLECTION, cleanOrderId);
-    await setDoc(orderDocRef, payload);
-    console.log(`Order ${cleanOrderId} successfully registered in Firestore.`);
-    return { success: true, orderId: cleanOrderId };
-  } catch (err: any) {
-    console.warn(`Firestore save failed for order ${cleanOrderId}, saved locally:`, err);
-    return { success: true, orderId: cleanOrderId, error: err.message };
-  }
+  return { success: true, orderId: cleanOrderId };
 };
 
 /**

@@ -87,11 +87,14 @@ export interface CustomerAddressDetails {
   landmark?: string;   // e.g. "بجوار مول كايرو فيستيفال"
 }
 
+/** The part of a cart line that is stored with an order. */
+export type OrderItem = Pick<CartItem, 'id' | 'name' | 'price' | 'quantity' | 'selectedWeight' | 'isWeightBased'>;
+
 export interface ActiveOrder {
   orderId: string;
   customerName?: string;
   customerPhone?: string;
-  items?: CartItem[];
+  items?: OrderItem[];
   itemsCount: number;
   total: number;
   subtotal?: number;
