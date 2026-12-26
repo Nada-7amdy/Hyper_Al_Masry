@@ -3,7 +3,7 @@ import { db } from '../services/firebase';
 import { collection, addDoc, getDocs, deleteDoc, doc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { Product, ActiveOrder, OrderLifecycleStatus, ORDER_STATUS_LABELS } from '../types';
 import { getActiveCatalogProducts } from '../data';
-import { subscribeToAdminOrders, updateLiveOrderStatus } from '../services/ordersService';
+import { mapDocToOrder, subscribeToAdminOrders, updateLiveOrderStatus } from '../services/ordersService';
 import { updateProductInFirestore, createProductInFirestore, seedInitialProductsIfEmpty } from '../services/productsService';
 import { 
   Layers, Shield, Cpu, RefreshCw, BarChart2, ShoppingCart, Ban, Edit, Printer, Database, 
@@ -236,24 +236,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
       let ordersList: (ActiveOrder & { docId?: string })[] = [];
       try {
         const ordersSnapshot = await getDocs(collection(db, "orders"));
-        ordersList = ordersSnapshot.docs.map(docSnap => {
-          const d = docSnap.data();
-          return {
-            docId: docSnap.id,
-            orderId: d.orderId || docSnap.id,
-            customerName: d.customerName || 'عميل هايبر المصري',
-            customerPhone: d.customerPhone || '',
-            itemsCount: d.itemsCount || (Array.isArray(d.items) ? d.items.length : 1),
-            total: typeof d.total === 'number' ? d.total : 0,
-            subtotal: d.subtotal,
-            deliveryFee: d.deliveryFee,
-            address: d.address || 'العنوان غير محدد',
-            addressDetails: d.addressDetails,
-            paymentMethod: d.paymentMethod || 'CASH_ON_DELIVERY',
-            status: (d.status as OrderLifecycleStatus) || 'PREPARING',
-            createdAt: d.timestamp?.toDate ? d.timestamp.toDate().toISOString() : (d.createdAt || new Date().toISOString())
-          };
-        });
+        ordersList = ordersSnapshot.docs.map(docSnap => mapDocToOrder(docSnap.id, docSnap.data()));
       } catch (err) {
         console.warn("Could not fetch Firestore orders:", err);
       }
@@ -1364,6 +1347,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToStore })
                           <MapPin size={13} className="text-emerald-400 shrink-0 mt-0.5" />
                           <span className="leading-relaxed">{order.address}</span>
                         </div>
+                      </div>
+
+                      {/* Items to prepare */}
+                      <div className="text-xs bg-black/30 p-3 rounded-xl border border-white/5 space-y-2">
+                        <span className="text-[10px] text-gray-500 font-bold block">أصناف الطلب:</span>
+                        {order.items && order.items.length > 0 ? (
+                          <ul className="space-y-1.5">
+                            {order.items.map((item, idx) => {
+                              const amount = item.isWeightBased ? (item.selectedWeight ?? 1) : item.quantity;
+                              return (
+                                <li key={`${item.id}-${idx}`} className="flex items-start justify-between gap-3">
+                                  <span className="text-gray-200 font-bold leading-relaxed">{item.name}</span>
+                                  <span className="shrink-0 text-gray-400">
+                                    <span className="text-emerald-400 font-bold">{amount} {item.isWeightBased ? 'كجم' : 'قطعة'}</span>
+                                    {' × '}{formatEGP(item.price)} = {formatEGP(item.price * amount)} ج.م
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="text-amber-400">تفاصيل الأصناف غير مسجلة لهذا الطلب، تواصل مع العميل لتأكيدها.</p>
+                        )}
                       </div>
 
                       {/* Status Transition Actions */}

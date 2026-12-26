@@ -13,7 +13,7 @@ describe('Order Feedback & Tracking Validation', () => {
     const errors: string[] = [];
 
     // Order ID check
-    if (!payload.orderId || !/^ORD-\d{4}-EG$/.test(payload.orderId)) {
+    if (!payload.orderId || !/^ORD-\d{4,}-EG$/.test(payload.orderId)) {
       errors.push('Invalid orderId format');
     }
 

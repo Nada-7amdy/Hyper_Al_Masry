@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Store, ShoppingBag, Shirt, Award, MapPin, Sparkles, Bot, PenTool, LayoutGrid, Truck, Activity, X, CreditCard, ShoppingCart, Sun, Moon, Star, Plus, ShieldCheck, Check, ChevronRight, Layers, Bell, User, Settings, LogIn, LogOut } from 'lucide-react';
 import { Tab, Product, CartItem, ActiveOrder, StructuredRecipe } from './types';
-import { db, auth } from './services/firebase';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { auth } from './services/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { logoutUser } from './services/auth';
 import { Concierge } from './components/Concierge';
@@ -295,7 +294,8 @@ const App = () => {
   }, 0);
 
   // Realistic Egyptian Checkout Success Handler (Issue 2)
-  const handleOrderSuccess = async (newOrder: ActiveOrder) => {
+  // CheckoutDrawer calls this after the order is saved in Firestore; do not write it again here
+  const handleOrderSuccess = (newOrder: ActiveOrder) => {
     setActiveOrder(newOrder);
 
     // Persist active order and maintain historical order log in localStorage
@@ -307,37 +307,6 @@ const App = () => {
       localStorage.setItem('almasri_order_history', JSON.stringify(updatedHistory));
     } catch (e) {
       console.warn('localStorage save failed:', e);
-    }
-
-    // Sync to Firestore orders collection with safe fallback
-    try {
-      if (db) {
-        await addDoc(collection(db, 'orders'), {
-          userId: auth.currentUser?.uid || null,
-          orderId: newOrder.orderId,
-          customerName: newOrder.customerName || 'عميل هايبر المصري',
-          customerPhone: newOrder.customerPhone || '',
-          itemsCount: newOrder.itemsCount,
-          total: newOrder.total,
-          subtotal: newOrder.subtotal ?? cartTotal,
-          deliveryFee: newOrder.deliveryFee ?? (cartTotal >= 150 ? 0 : 15),
-          address: newOrder.address,
-          addressDetails: newOrder.addressDetails || null,
-          paymentMethod: newOrder.paymentMethod || 'CASH_ON_DELIVERY',
-          items: cart.map(item => ({
-            id: item.id,
-            name: item.name,
-            price: item.price,
-            quantity: item.quantity,
-            selectedWeight: item.selectedWeight ?? null,
-            isWeightBased: !!item.isWeightBased
-          })),
-          status: 'PREPARING',
-          timestamp: serverTimestamp()
-        });
-      }
-    } catch (err) {
-      console.warn('Firebase order sync fallback:', err);
     }
 
     // Refresh customer profile from storage
