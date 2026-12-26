@@ -152,7 +152,7 @@ describe('Hyper Al Masri — End-to-End Customer Journey Audit', () => {
 
     // Status advances: PREPARING -> READY_FOR_DISPATCH -> OUT_FOR_DELIVERY -> DELIVERED
     savedOrder.status = 'READY_FOR_DISPATCH';
-    expect(ORDER_STATUS_LABELS[savedOrder.status].label).toContain('شاحنة التبريد');
+    expect(ORDER_STATUS_LABELS[savedOrder.status].label).toContain('جاهز');
 
     savedOrder.status = 'OUT_FOR_DELIVERY';
     expect(ORDER_STATUS_LABELS[savedOrder.status].label).toContain('المندوب في الطريق');

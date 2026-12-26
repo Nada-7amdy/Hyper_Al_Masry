@@ -40,6 +40,10 @@ export interface Product {
   isFresh?: boolean;
   isSeasonal?: boolean;
   isWeightBased?: boolean;
+  /** false: the shop does not count this item, so `stock` means nothing and `isAvailable` decides. */
+  trackStock?: boolean;
+  /** false: hidden from ordering whatever `stock` says. */
+  isAvailable?: boolean;
 }
 
 export interface CartItem extends Product {
@@ -59,8 +63,8 @@ export type OrderLifecycleStatus =
 export const ORDER_STATUS_LABELS: Record<OrderLifecycleStatus, { label: string; description: string; step: number }> = {
   PLACED: { label: 'تم استلام طلبك', description: 'تم تسجيل طلبك بنجاح في نظام المتجر', step: 1 },
   CONFIRMED: { label: 'تم تأكيد طلبك', description: 'تمت مراجعة الأصناف وتجهيز فاتورة الشراء', step: 1 },
-  PREPARING: { label: 'جاري تجهيز وتعبئة طلبك', description: 'يتم الآن انتقاء المنتجات الطازجة بدقة وفحص جودتها', step: 2 },
-  READY_FOR_DISPATCH: { label: 'طلبك جاهز في شاحنة التبريد', description: 'تم تغليف الطلب ونقله إلى شاحنة التبريد (٤ درجات مئوية)', step: 3 },
+  PREPARING: { label: 'جاري تجهيز وتعبئة طلبك', description: 'استلمنا طلبك ونجهز الأصناف الآن', step: 2 },
+  READY_FOR_DISPATCH: { label: 'طلبك جاهز للتوصيل', description: 'تم تجهيز الطلب وتغليفه وفي انتظار المندوب', step: 3 },
   OUT_FOR_DELIVERY: { label: 'المندوب في الطريق إليك', description: 'مندوب هايبر المصري في طريقه لعنوانك الآن', step: 4 },
   DELIVERED: { label: 'تم توصيل طلبك بنجاح', description: 'نتمنى لك تجربة ممتعة وصحة وعافية!', step: 5 },
   CANCELLED: { label: 'تم إلغاء الطلب', description: 'تم إلغاء هذا الطلب بناءً على طلبك أو لتعذر التوصيل', step: 0 }
@@ -79,11 +83,11 @@ export type PaymentMethodType = 'CASH_ON_DELIVERY' | 'CARD_ON_DELIVERY';
 
 export interface CustomerAddressDetails {
   governorate: string; // e.g. "القاهرة"
-  district: string;    // e.g. "التجمع الخامس"
-  street: string;      // e.g. "شارع التسعين الشمالي"
-  building: string;    // e.g. "عمارة 45"
-  floor: string;       // e.g. "الدور الثالث"
-  apartment: string;   // e.g. "شقة 12"
+  district: string;    // town, village or area
+  street: string;      // street, or how to find the house
+  building?: string;   // village houses often have no number, floor or flat
+  floor?: string;
+  apartment?: string;
   landmark?: string;   // e.g. "بجوار مول كايرو فيستيفال"
 }
 

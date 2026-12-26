@@ -5,19 +5,21 @@
  */
 import { 
   collection, 
-  getDocs, 
   doc, 
   setDoc, 
-  updateDoc, 
   onSnapshot, 
+  runTransaction,
   serverTimestamp,
-  query,
-  orderBy
+  query
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { ActiveOrder, OrderItem, OrderLifecycleStatus } from '../types';
+import { ActiveOrder, ORDER_STATUS_LABELS, OrderItem, OrderLifecycleStatus } from '../types';
+import { amountOf, tracksStock } from '../utils/stock';
 
 const ORDERS_COLLECTION = 'orders';
+const PRODUCTS_COLLECTION = 'products';
+/** Public copy of each order's status, with no customer data, so that guests can follow their order. */
+const ORDER_STATUS_COLLECTION = 'orderStatus';
 const LOCAL_ORDERS_CACHE_KEY = 'almasri_customer_orders_history';
 
 /**
@@ -171,72 +173,122 @@ export const subscribeToAdminOrders = (
   }
 };
 
+/** From these statuses on, the goods have left the shelf. */
+const STATUSES_WITH_GOODS_TAKEN: OrderLifecycleStatus[] = ['READY_FOR_DISPATCH', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+
+const round = (value: number): number => Number(value.toFixed(3));
+
 /**
- * Updates an order status in Firestore (e.g. from 'PREPARING' to 'OUT_FOR_DELIVERY' or 'DELIVERED')
+ * Updates an order's status and keeps the stock in step with it: the items leave the stock once,
+ * when the order is ready, and exactly the same amounts return if it is cancelled later.
+ * Customers cannot write to /products, so this happens on the admin's side.
+ * `shortages` names the items whose recorded stock was smaller than the order.
  */
 export const updateLiveOrderStatus = async (
   orderId: string, 
   status: OrderLifecycleStatus
-): Promise<boolean> => {
+): Promise<{ success: boolean; shortages: string[] }> => {
+  let shortages: string[] = [];
   try {
-    const docRef = doc(db, ORDERS_COLLECTION, orderId);
-    const updates: any = {
-      status,
-      updatedAt: serverTimestamp()
-    };
-    if (status === 'DELIVERED') {
-      updates.deliveredAt = new Date().toISOString();
-    }
-    await updateDoc(docRef, updates);
+    await runTransaction(db, async (tx) => {
+      shortages = []; // The SDK may run this function again
+      const orderRef = doc(db, ORDERS_COLLECTION, orderId);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('ORDER_NOT_FOUND');
+      const data = orderSnap.data();
 
-    // Also update local storage if active order matches
-    try {
-      const activeStr = localStorage.getItem('almasri_active_order');
-      if (activeStr) {
-        const active = JSON.parse(activeStr);
-        if (active.orderId === orderId) {
-          active.status = status;
-          localStorage.setItem('almasri_active_order', JSON.stringify(active));
+      const updates: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
+      if (status === 'DELIVERED') updates.deliveredAt = new Date().toISOString();
+
+      const taken: Record<string, number> | null = data.stockTaken ?? null;
+      const takeNow = !taken && STATUSES_WITH_GOODS_TAKEN.includes(status);
+      const returnNow = taken !== null && status === 'CANCELLED';
+
+      const wanted = new Map<string, { amount: number; name: string }>();
+      if (takeNow) {
+        mapDocToOrder(orderSnap.id, data).items?.forEach(item => {
+          const amount = (wanted.get(item.id)?.amount ?? 0) + amountOf(item);
+          wanted.set(item.id, { amount, name: item.name });
+        });
+      } else if (returnNow) {
+        Object.entries(taken).forEach(([id, amount]) => wanted.set(id, { amount, name: id }));
+      }
+
+      // Firestore needs every read of a transaction before its first write
+      const products = await Promise.all([...wanted].map(async ([id, line]) => {
+        const ref = doc(db, PRODUCTS_COLLECTION, id);
+        return { id, ref, line, snap: await tx.get(ref) };
+      }));
+
+      const takenNow: Record<string, number> = {};
+      for (const { id, ref, line, snap } of products) {
+        if (!snap.exists()) continue; // Deleted from the catalogue after the order
+        const product = snap.data() as { stock: number; trackStock?: boolean };
+        if (!tracksStock(product)) continue;
+        const stock = Number(product.stock) || 0;
+        if (takeNow) {
+          if (stock < line.amount) shortages.push(line.name);
+          takenNow[id] = round(Math.min(Math.max(stock, 0), line.amount));
+          tx.update(ref, { stock: round(stock - takenNow[id]), updatedAt: serverTimestamp() });
+        } else {
+          tx.update(ref, { stock: round(stock + line.amount), updatedAt: serverTimestamp() });
         }
       }
-    } catch {
-      // safe fallback
-    }
+      if (takeNow) updates.stockTaken = takenNow;
+      if (returnNow) updates.stockTaken = null;
 
-    return true;
+      tx.update(orderRef, updates);
+    });
   } catch (err) {
-    console.warn(`Failed to update order ${orderId} in Firestore:`, err);
-    return false;
+    console.error(`Failed to update order ${orderId} in Firestore:`, err);
+    return { success: false, shortages: [] };
   }
+
+  // Not part of the transaction: until the matching firestore.rules are published this write is
+  // refused, and that must not stop the shop from working on its orders.
+  try {
+    await setDoc(doc(db, ORDER_STATUS_COLLECTION, orderId), { status, updatedAt: serverTimestamp() });
+  } catch (err) {
+    console.warn(`Could not publish the status of order ${orderId} for guests:`, err);
+  }
+
+  return { success: true, shortages };
 };
 
+const isOrderStatus = (value: unknown): value is OrderLifecycleStatus =>
+  typeof value === 'string' && Object.hasOwn(ORDER_STATUS_LABELS, value);
+
 /**
- * Subscribes to a single customer's order for live tracking in TrackingMap
+ * Follows one order for its customer. The signed-in owner can read the order itself; for a guest that is
+ * refused, and the public status copy is used instead. `onUnavailable` runs when neither can be read.
  */
 export const subscribeToCustomerOrderLive = (
   orderId: string,
-  onUpdate: (order: ActiveOrder | null) => void
+  onUpdate: (update: Partial<ActiveOrder>) => void,
+  onUnavailable?: () => void
 ): (() => void) => {
-  if (!orderId) return () => {};
-
-  try {
-    const docRef = doc(db, ORDERS_COLLECTION, orderId);
-    const unsubscribe = onSnapshot(
-      docRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const order = mapDocToOrder(docSnap.id, docSnap.data());
-          onUpdate(order);
-        } else {
-          onUpdate(null);
-        }
-      },
-      (error) => {
-        console.warn(`Firestore onSnapshot error on order ${orderId}:`, error);
-      }
-    );
-    return unsubscribe;
-  } catch {
-    return () => {};
-  }
+  let stopStatus = () => {};
+  const stopOrder = onSnapshot(
+    doc(db, ORDERS_COLLECTION, orderId),
+    (snap) => {
+      if (!snap.exists()) return;
+      const { status, deliveredAt } = mapDocToOrder(snap.id, snap.data());
+      onUpdate({ status, deliveredAt });
+    },
+    () => {
+      stopStatus = onSnapshot(
+        doc(db, ORDER_STATUS_COLLECTION, orderId),
+        (snap) => {
+          // No document until the shop changes the status for the first time
+          const status = snap.exists() ? snap.data().status : null;
+          if (isOrderStatus(status)) onUpdate({ status });
+        },
+        () => onUnavailable?.()
+      );
+    }
+  );
+  return () => {
+    stopOrder();
+    stopStatus();
+  };
 };

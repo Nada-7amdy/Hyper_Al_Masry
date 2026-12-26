@@ -1,12 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Search, Plus, ShoppingBag, Star, Filter } from 'lucide-react';
 import { Product, CartItem } from '../types';
-import { PRODUCTS, getActiveCatalogProducts } from '../data';
-import { db } from '../services/firebase';
-import { collection, getDocs } from 'firebase/firestore';
+import { CATEGORIES } from '../data';
 import { Button, Card, Chip, Input, ProductCard, CategoryCard, Loader, EmptyState, formatPrice } from './DesignSystem';
 
 interface MarketplaceProps {
+  catalog: Product[];
   cart: CartItem[];
   addToCart: (product: Product) => void;
   favorites: string[];
@@ -23,80 +22,22 @@ const CATEGORY_STYLES: Record<string, { bg: string, text: string, border: string
 };
 
 export const Marketplace: React.FC<MarketplaceProps> = ({ 
+  catalog,
   cart, 
   addToCart, 
   favorites, 
   toggleFavorite 
 }) => {
   const [query, setQuery] = useState('');
-  const [products, setProducts] = useState<Product[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const goldText = "text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300";
 
-  useEffect(() => {
-    const fetch = async () => {
-      setIsLoading(true);
-      try {
-        let realProducts: Product[] = [];
-        try {
-          // 1. Attempt to fetch from Firestore
-          const querySnapshot = await getDocs(collection(db, "products"));
-          realProducts = querySnapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data(),
-            rating: doc.data().rating || 4.8, 
-            description: doc.data().description || "منتج طازج وعالي الجودة من هايبر المصري",
-            image: doc.data().image || "https://placehold.co/400x300/1a1a1a/gold?text=Product",
-            category: doc.data().category || "عام"
-          })) as Product[];
-        } catch (dbError) {
-          console.warn("Firestore unreachable, using verified catalog fallback:", dbError);
-        }
+  const products = query
+    ? catalog.filter(p => p.name.includes(query) || p.description?.includes(query))
+    : catalog;
 
-        // 2. Fallback to active catalog (with price overrides & custom items)
-        if (realProducts.length === 0) {
-          realProducts = getActiveCatalogProducts();
-        } else {
-          // Apply any local price overrides to remote products if present
-          try {
-            const overrides = JSON.parse(localStorage.getItem('almasri_price_overrides') || '{}');
-            realProducts = realProducts.map(p => {
-              if (overrides[p.id] !== undefined) {
-                const val = overrides[p.id];
-                if (typeof val === 'object' && val !== null) {
-                  return { ...p, ...val };
-                }
-                return { ...p, price: Number(val) };
-              }
-              return p;
-            });
-          } catch {
-            // ignore
-          }
-        }
-
-        // 3. Client-side Filter
-        if (query) {
-          realProducts = realProducts.filter(p => 
-            p.name.includes(query) || (p.description && p.description.includes(query))
-          );
-        }
-
-        setProducts(realProducts);
-      } catch (error) {
-        console.error("Error in marketplace catalog:", error);
-        setProducts(getActiveCatalogProducts());
-      }
-      setIsLoading(false);
-    };
-    
-    const timeoutId = setTimeout(fetch, 300);
-    return () => clearTimeout(timeoutId);
-  }, [query]);
-
-  const categories = ['All', 'خضروات وفواكه', 'لحوم ومجمدات', 'بقالة ومؤن', 'عطارة'];
+  const categories = ['All', ...CATEGORIES.filter(c => !c.isComingSoon).map(c => c.name)];
 
   const filteredProducts = selectedCategory === 'All' 
     ? products 
@@ -152,12 +93,7 @@ export const Marketplace: React.FC<MarketplaceProps> = ({
 
       {/* Product Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 min-h-[400px]">
-        {isLoading ? (
-            // Skeletons
-            [1,2,3,4].map(i => (
-                <div key={i} className="aspect-[4/5] rounded-[2rem] bg-slate-100 dark:bg-[#111] animate-pulse border border-slate-200 dark:border-white/5"></div>
-            ))
-        ) : filteredProducts.length > 0 ? (
+        {filteredProducts.length > 0 ? (
             filteredProducts.map(product => (
                 <ProductCard 
                     key={product.id}
