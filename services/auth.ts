@@ -5,7 +5,8 @@ import {
   updateProfile, 
   User,
   getIdTokenResult,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -61,32 +62,34 @@ export const TRUSTED_ADMIN_EMAILS = [
   'nada11eelmasry@gmail.com'
 ];
 
+const isTrustedAdminEmail = (email: string | null): boolean =>
+  !!email && TRUSTED_ADMIN_EMAILS.includes(email.toLowerCase());
+
 /**
  * Checks whether a user is an authorized administrator.
  * Security verification checks:
- * 1. Verified owner / family admin emails (TRUSTED_ADMIN_EMAILS)
- * 2. Firebase Auth Custom Claims (token.admin == true or token.role == 'admin')
+ * 1. Firebase Auth Custom Claims (token.admin == true or token.role == 'admin')
+ * 2. Owner / family admin emails (TRUSTED_ADMIN_EMAILS), only once the inbox is verified
  * 3. Firestore collection `/admins/{uid}` document existence
+ * Keep in step with isAdmin() in firestore.rules, which is what protects the data.
  */
 export const verifyIsAdmin = async (user: User | null): Promise<boolean> => {
   if (!user) return false;
 
-  // 1. Check verified master admin / owner emails
-  if (user.email && TRUSTED_ADMIN_EMAILS.includes(user.email.toLowerCase())) {
-    return true;
-  }
-
-  // 2. Check custom claims on ID token
+  // 1 & 2. Check custom claims and the verified email on a fresh ID token
   try {
     const tokenResult = await getIdTokenResult(user, true);
     if (tokenResult.claims.admin === true || tokenResult.claims.role === 'admin') {
+      return true;
+    }
+    if (tokenResult.claims.email_verified === true && isTrustedAdminEmail(user.email)) {
       return true;
     }
   } catch (err) {
     console.warn("Could not check custom claims:", err);
   }
 
-  // 2. Check Firestore /admins/{uid} collection
+  // 3. Check Firestore /admins/{uid} collection
   try {
     const adminDoc = await getDoc(doc(db, "admins", user.uid));
     if (adminDoc.exists()) {
@@ -204,6 +207,15 @@ export const loginAdmin = async (email: string, pass: string): Promise<CustomerP
 
   const isAdmin = await verifyIsAdmin(user);
   if (!isAdmin) {
+    if (isTrustedAdminEmail(user.email) && !user.emailVerified) {
+      try {
+        await sendEmailVerification(user);
+      } catch (err) {
+        console.warn("Could not send admin verification email:", err);
+      }
+      await signOut(auth);
+      throw new Error("ADMIN_EMAIL_NOT_VERIFIED");
+    }
     // Immediately terminate the session if not an administrator
     await signOut(auth);
     throw new Error("UNAUTHORIZED_NOT_ADMIN");
@@ -220,13 +232,14 @@ export const loginAdmin = async (email: string, pass: string): Promise<CustomerP
 };
 
 /**
- * Register/Activate an authorized administrator for the first time
+ * Register an authorized administrator for the first time.
+ * Access starts only after the emailed verification link is opened, so the session is closed here.
  */
 export const registerAdmin = async (
   email: string, 
   pass: string, 
   name?: string
-): Promise<CustomerProfile> => {
+): Promise<void> => {
   const trimmedEmail = email.trim().toLowerCase();
   
   // Guard: Only trusted admin emails can register as admin
@@ -244,33 +257,8 @@ export const registerAdmin = async (
     console.warn("Could not update admin displayName:", err);
   }
 
-  // Also write to /admins/{uid} in Firestore
-  try {
-    await setDoc(doc(db, "admins", user.uid), {
-      uid: user.uid,
-      email: trimmedEmail,
-      name: adminName,
-      role: 'ADMIN',
-      createdAt: serverTimestamp()
-    }, { merge: true });
-  } catch (err) {
-    console.warn("Could not write to /admins collection:", err);
-  }
-
-  const adminProfile: CustomerProfile = {
-    uid: user.uid,
-    name: adminName,
-    email: trimmedEmail,
-    role: 'ADMIN'
-  };
-
-  try {
-    localStorage.setItem('almasri_customer_profile', JSON.stringify(adminProfile));
-  } catch (e) {
-    console.warn("localStorage write failed:", e);
-  }
-
-  return adminProfile;
+  await sendEmailVerification(user);
+  await signOut(auth);
 };
 
 /**

@@ -111,7 +111,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToStore }) => {
       setActionLoading(true);
       try {
         await registerAdmin(trimmedEmail, adminPassword, 'ندى المصري (المدير العام)');
-        setAuthSuccess('تم تفعيل وتوثيق حساب الإدارة بنجاح! جاري فتح لوحة التحكم...');
+        setMode('login');
+        setAuthSuccess(`تم إنشاء الحساب. افتح رابط التأكيد المرسل إلى ${trimmedEmail} ثم سجل الدخول.`);
       } catch (err: any) {
         console.warn("Register admin error:", err);
         if (err?.message === 'UNAUTHORIZED_NOT_ADMIN') {
@@ -134,7 +135,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToStore }) => {
       await loginAdmin(trimmedEmail, adminPassword);
     } catch (err: any) {
       console.warn("Admin portal login error:", err);
-      if (err?.message === 'UNAUTHORIZED_NOT_ADMIN') {
+      if (err?.message === 'ADMIN_EMAIL_NOT_VERIFIED') {
+        setAuthError(`يجب تأكيد البريد الإلكتروني أولاً. أرسلنا رابط التأكيد إلى ${trimmedEmail}، افتحه ثم سجل الدخول مرة أخرى.`);
+      } else if (err?.message === 'UNAUTHORIZED_NOT_ADMIN') {
         setAuthError('❌ تم رفض الدخول: هذا الحساب مسجل كعميل عادي ولا يمتلك صلاحيات الإدارة العائلية.');
       } else {
         const code = err?.code || '';
@@ -346,7 +349,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToStore }) => {
                 <KeyRound size={16} className="absolute top-1/2 -translate-y-1/2 right-3 text-gray-500" />
               </div>
               <p className="text-[11px] text-gray-400 mt-2 leading-relaxed bg-white/5 p-2.5 rounded-xl border border-white/5">
-                💡 خاص بالمسؤول المعتمد: هذه الخطوة لمرة واحدة فقط لإنشاء كلمة المرور الخاصة بك وتفعيل وصولك المباشر للنظام.
+                💡 خاص بالمسؤول المعتمد: هذه الخطوة لمرة واحدة فقط لإنشاء كلمة المرور الخاصة بك، ثم يصلك رابط على بريدك لتأكيده قبل الدخول.
               </p>
             </div>
           )}
