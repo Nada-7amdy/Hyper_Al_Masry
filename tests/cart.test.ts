@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { CartItem } from '../types';
+import { DELIVERY, deliveryFeeFor } from '../config/store';
 
 describe('Cart Calculations & Weight Mechanics', () => {
   const calculateCartTotal = (cart: CartItem[]): number => {
@@ -9,9 +10,7 @@ describe('Cart Calculations & Weight Mechanics', () => {
     }, 0);
   };
 
-  const calculateDeliveryFee = (cartTotal: number): number => {
-    return cartTotal >= 150 ? 0 : 15;
-  };
+  const calculateDeliveryFee = deliveryFeeFor;
 
   const calculateFinalTotal = (cart: CartItem[]): number => {
     const total = calculateCartTotal(cart);
@@ -116,11 +115,11 @@ describe('Cart Calculations & Weight Mechanics', () => {
     const subtotal = calculateCartTotal(cart);
     // 50 * 2 = 100, 80 * 1.25 = 100, total = 200
     expect(subtotal).toBe(200);
-    expect(calculateDeliveryFee(subtotal)).toBe(0); // >= 150 EGP free delivery
-    expect(calculateFinalTotal(cart)).toBe(200);
+    expect(calculateDeliveryFee(subtotal)).toBe(DELIVERY.fee);
+    expect(calculateFinalTotal(cart)).toBe(200 + DELIVERY.fee);
   });
 
-  it('charges 15 EGP delivery fee when order subtotal is below 150 EGP', () => {
+  it('charges the delivery fee on a small order', () => {
     const cart: CartItem[] = [
       {
         id: 'small_item',
@@ -138,14 +137,14 @@ describe('Cart Calculations & Weight Mechanics', () => {
 
     const subtotal = calculateCartTotal(cart); // 50
     expect(subtotal).toBe(50);
-    expect(calculateDeliveryFee(subtotal)).toBe(15);
-    expect(calculateFinalTotal(cart)).toBe(65);
+    expect(calculateDeliveryFee(subtotal)).toBe(DELIVERY.fee);
+    expect(calculateFinalTotal(cart)).toBe(50 + DELIVERY.fee);
   });
 
-  it('provides 100% free delivery when order subtotal is exactly or greater than 150 EGP', () => {
-    expect(calculateDeliveryFee(150)).toBe(0);
-    expect(calculateDeliveryFee(150.01)).toBe(0);
-    expect(calculateDeliveryFee(149.99)).toBe(15);
+  it('delivers free from 700 EGP', () => {
+    expect(calculateDeliveryFee(700)).toBe(0);
+    expect(calculateDeliveryFee(700.01)).toBe(0);
+    expect(calculateDeliveryFee(699.99)).toBe(DELIVERY.fee);
   });
 
   it('adjusts weight using 0.25 kg increments', () => {

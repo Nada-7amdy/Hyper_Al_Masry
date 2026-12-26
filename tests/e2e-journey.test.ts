@@ -8,6 +8,7 @@ import {
   StructuredRecipe, 
   PaymentMethodType 
 } from '../types';
+import { deliveryFeeFor } from '../config/store';
 import { PRODUCTS, CATEGORIES, findRecipeByQuery } from '../data';
 
 describe('Hyper Al Masri — End-to-End Customer Journey Audit', () => {
@@ -111,7 +112,7 @@ describe('Hyper Al Masri — End-to-End Customer Journey Audit', () => {
     expect(EGY_PHONE_REGEX.test(checkoutData.phone)).toBe(true);
 
     const cartTotal = calculateCartTotal();
-    const deliveryFee = cartTotal >= 150 ? 0 : 15;
+    const deliveryFee = deliveryFeeFor(cartTotal);
     const finalTotal = cartTotal + deliveryFee;
 
     const orderId = 'ORD-7654-EG';

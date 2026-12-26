@@ -799,8 +799,8 @@ const App = () => {
                           <span className="font-bold text-slate-900 dark:text-white px-2 py-1 rounded bg-slate-100 dark:bg-white/5">العربية (RTL)</span>
                         </div>
                         <div className="flex items-center justify-between flex-row-reverse text-xs">
-                          <span className="font-medium text-slate-600 dark:text-slate-400">سعر الشحن الافتراضي</span>
-                          <span className="font-bold text-[#19C37D] dark:text-emerald-400">توصيل مجاني 🎉</span>
+                          <span className="font-medium text-slate-600 dark:text-slate-400">رسوم التوصيل</span>
+                          <span className="font-bold text-[#19C37D] dark:text-emerald-400">{DELIVERY.fee.toLocaleString('ar-EG')} ج.م، ومجاني من {DELIVERY.freeFrom.toLocaleString('ar-EG')} ج.م</span>
                         </div>
                       </div>
                     </motion.div>

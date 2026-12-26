@@ -431,6 +431,7 @@ export const HomeRedesign: React.FC<HomeRedesignProps> = ({
           <div>
             <p className="text-xs text-slate-500 dark:text-gray-400 font-cairo">عنوان المحل</p>
             <p className="text-sm font-black text-slate-800 dark:text-slate-100 font-cairo">{STORE.address}</p>
+            <p className="text-xs text-slate-500 dark:text-gray-400 font-cairo">{STORE.hours}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-cairo">
